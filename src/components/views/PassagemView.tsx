@@ -1,4 +1,4 @@
-import { AlertCircle, ArrowRight, CheckCircle2, Lock, UserCheck } from 'lucide-react';
+import { AlertCircle, ArrowRight, CheckCircle2, Lock, Trash2, UserCheck } from 'lucide-react';
 import { useState } from 'react';
 import { apiRequest } from '../../lib/api';
 import {
@@ -33,6 +33,12 @@ export function PassagemView({
   const [ressalvasByTurno, setRessalvasByTurno] = useState<Record<number, string>>({});
   const [busyTurno, setBusyTurno] = useState<number | null>(null);
   const [errorByTurno, setErrorByTurno] = useState<Record<number, string>>({});
+  const [confirmDeletePassId, setConfirmDeletePassId] = useState<number | null>(null);
+  const [deletingPassId, setDeletingPassId] = useState<number | null>(null);
+  const [confirmDeletePendId, setConfirmDeletePendId] = useState<number | null>(null);
+  const [deletingPendId, setDeletingPendId] = useState<number | null>(null);
+
+  const isAdmin = usuario.perfil === 'ADMINISTRADOR';
 
   const getUserName = (id: number | null | undefined) => {
     if (!id) return '—';
@@ -87,6 +93,41 @@ export function PassagemView({
       onNotify('Pendência marcada como resolvida.', 'ok');
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Erro ao resolver pendência.', 'err');
+    }
+  }
+
+  async function handleAdminExcluirPendencia(id: number) {
+    setDeletingPendId(id);
+    try {
+      await apiRequest(`/api/admin/pendencias/${id}`, { method: 'DELETE' });
+      setConfirmDeletePendId(null);
+      await onRefresh();
+      onNotify(`Pendência #${id} excluída.`, 'ok');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Erro ao excluir pendência.', 'err');
+    } finally {
+      setDeletingPendId(null);
+    }
+  }
+
+  async function handleAdminExcluirPassagem(p: PassagemServico) {
+    setDeletingPassId(p.id);
+    setErrorByTurno((prev) => {
+      const next = { ...prev };
+      delete next[p.turno_id];
+      return next;
+    });
+    try {
+      await apiRequest(`/api/admin/passagens/${p.id}`, { method: 'DELETE' });
+      setConfirmDeletePassId(null);
+      await onRefresh();
+      onNotify(`Passagem #${p.id} excluída permanentemente.`, 'ok');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Erro ao excluir passagem.';
+      setErrorByTurno((prev) => ({ ...prev, [p.turno_id]: msg }));
+      onNotify(msg, 'err');
+    } finally {
+      setDeletingPassId(null);
     }
   }
 
@@ -161,14 +202,45 @@ export function PassagemView({
                     Turno #{pend.turno_id} · {formatDateTimeBR(pend.criado_em)}
                   </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => void resolverPendencia(pend.id)}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-emerald-300 dark:border-emerald-800 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 whitespace-nowrap cursor-pointer"
-                >
-                  <CheckCircle2 className="w-3.5 h-3.5" />
-                  <span>Resolver</span>
-                </button>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => void resolverPendencia(pend.id)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-emerald-300 dark:border-emerald-800 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 whitespace-nowrap cursor-pointer"
+                  >
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    <span>Resolver</span>
+                  </button>
+                  {isAdmin &&
+                    (confirmDeletePendId === pend.id ? (
+                      <div className="inline-flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          disabled={deletingPendId === pend.id}
+                          onClick={() => void handleAdminExcluirPendencia(pend.id)}
+                          className="px-2.5 py-1.5 text-xs font-semibold rounded-lg bg-red-700 hover:bg-red-800 text-white disabled:opacity-50 cursor-pointer"
+                        >
+                          {deletingPendId === pend.id ? '...' : 'Confirmar'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeletePendId(null)}
+                          className="px-2.5 py-1.5 text-xs font-medium rounded-lg border border-[#DFDCEB] dark:border-[#372866] cursor-pointer"
+                        >
+                          Cancelar
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeletePendId(pend.id)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-lg border border-red-200 dark:border-red-900/60 text-red-700 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>Excluir</span>
+                      </button>
+                    ))}
+                </div>
               </div>
             ))}
           </div>
@@ -189,11 +261,17 @@ export function PassagemView({
         ) : (
           state.passagens_servico.map((p) => {
             const turno = state.turnos.find((t) => t.id === p.turno_id);
+            const movsDoTurno = state.movimentacoes_financeiras.filter((m) => m.turno_id === p.turno_id);
+            const totalAjustes = movsDoTurno
+              .filter((m) => m.tipo === 'AJUSTE')
+              .reduce((acc, m) => acc + m.valor, 0);
             const checks = state.registros_checklist.filter(
               (r) => r.turno_id === p.turno_id && r.status === 'COM_NOVIDADE'
             );
             const ocs = state.ocorrencias.filter((o) => o.turno_id === p.turno_id);
             const pends = state.pendencias.filter((pd) => pd.turno_id === p.turno_id);
+            const pendsAbertasTurno = pends.filter((pd) => !pd.resolvida_em).length;
+            const temDivergencia = Boolean(turno && (turno.diferenca ?? 0) !== 0);
             const isOwner = p.entregue_por === usuario.id;
             const locked = p.status !== 'AGUARDANDO';
             const cardError = errorByTurno[p.turno_id];
@@ -201,8 +279,28 @@ export function PassagemView({
             return (
               <div
                 key={p.id}
-                className="bg-white dark:bg-[#1B1336] border border-[#E4E1F0] dark:border-[#2F2357] rounded-xl p-6 space-y-4"
+                className={`rounded-xl p-6 space-y-4 border-2 transition-colors ${
+                  temDivergencia
+                    ? 'bg-red-50/40 dark:bg-red-950/20 border-red-400 dark:border-red-700'
+                    : 'bg-white dark:bg-[#1B1336] border-[#E4E1F0] dark:border-[#2F2357]'
+                }`}
               >
+                {temDivergencia && turno && (
+                  <div className="flex items-start gap-2.5 p-3.5 rounded-lg bg-red-600 text-white text-xs">
+                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                    <div>
+                      <div className="font-bold">
+                        ATENÇÃO: DIVERGÊNCIA NO CAIXA ({formatBRL(turno.diferenca ?? 0)})
+                      </div>
+                      <div className="mt-0.5 opacity-95">
+                        {turno.justificativa
+                          ? `Justificativa registrada: ${turno.justificativa}`
+                          : 'Este turno foi encerrado com diferença entre o valor esperado e o valor entregue.'}
+                      </div>
+                    </div>
+                  </div>
+                )}
+
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-[#EEEBF6] dark:border-[#281E4A]">
                   <div>
                     <div className="text-xs text-slate-500 dark:text-slate-400">
@@ -214,72 +312,133 @@ export function PassagemView({
                     </h3>
                   </div>
 
-                  <div
-                    className={`inline-flex items-center gap-1.5 text-xs font-semibold ${
-                      p.status === 'RECEBIDA'
-                        ? 'text-emerald-700 dark:text-emerald-400'
-                        : p.status === 'AGUARDANDO'
-                          ? 'text-amber-700 dark:text-amber-400'
-                          : 'text-red-700 dark:text-red-400'
-                    }`}
-                  >
-                    {locked && <Lock className="w-3.5 h-3.5" />}
-                    <span>{labelStatusPassagem(p.status)}</span>
+                  <div className="flex flex-wrap items-center gap-3">
+                    <div
+                      className={`inline-flex items-center gap-1.5 text-xs font-semibold ${
+                        p.status === 'RECEBIDA'
+                          ? 'text-emerald-700 dark:text-emerald-400'
+                          : p.status === 'AGUARDANDO'
+                            ? 'text-amber-700 dark:text-amber-400'
+                            : 'text-red-700 dark:text-red-400'
+                      }`}
+                    >
+                      {locked && <Lock className="w-3.5 h-3.5" />}
+                      <span>{labelStatusPassagem(p.status)}</span>
+                    </div>
+                    {isAdmin &&
+                      (confirmDeletePassId === p.id ? (
+                        <div className="inline-flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            disabled={deletingPassId === p.id}
+                            onClick={() => void handleAdminExcluirPassagem(p)}
+                            className="px-2.5 py-1 text-[11px] font-semibold rounded-lg bg-red-700 hover:bg-red-800 text-white disabled:opacity-50 cursor-pointer"
+                          >
+                            {deletingPassId === p.id ? '...' : 'Confirmar'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeletePassId(null)}
+                            className="px-2.5 py-1 text-[11px] font-medium rounded-lg border border-[#DFDCEB] dark:border-[#372866] cursor-pointer"
+                          >
+                            Cancelar
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeletePassId(p.id)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium rounded-lg border border-red-200 dark:border-red-900/60 text-red-700 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 cursor-pointer"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                          <span>Excluir</span>
+                        </button>
+                      ))}
                   </div>
                 </div>
 
                 {turno && (
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 text-xs">
-                    <div>
+                  <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+                    <div className="p-3.5 rounded-lg bg-[#F7F5FC] dark:bg-[#140E2A] border border-[#E4E1F0] dark:border-[#2F2357]">
                       <div className="text-slate-500 dark:text-slate-400">Saldo esperado</div>
-                      <div className="font-mono font-semibold mt-0.5">
+                      <div className="font-mono text-lg font-bold text-[#362569] dark:text-[#E4FE43] mt-0.5 tabular-nums">
                         {formatBRL(turno.saldo_esperado ?? 0)}
                       </div>
+                      {totalAjustes !== 0 && (
+                        <div className="text-[11px] text-amber-700 dark:text-amber-400 font-medium mt-0.5">
+                          Inclui {totalAjustes > 0 ? `+${formatBRL(totalAjustes)}` : formatBRL(totalAjustes)} em ajustes
+                        </div>
+                      )}
                     </div>
-                    <div>
+                    <div className="p-3.5 rounded-lg bg-[#F7F5FC] dark:bg-[#140E2A] border border-[#E4E1F0] dark:border-[#2F2357]">
                       <div className="text-slate-500 dark:text-slate-400">Valor entregue</div>
-                      <div className="font-mono font-semibold mt-0.5">
+                      <div className="font-mono text-lg font-bold text-slate-900 dark:text-white mt-0.5 tabular-nums">
                         {formatBRL(turno.valor_entregue ?? 0)}
                       </div>
                     </div>
-                    <div>
-                      <div className="text-slate-500 dark:text-slate-400">Diferença</div>
+                    <div
+                      className={`p-3.5 rounded-lg border ${
+                        temDivergencia
+                          ? 'bg-red-100 dark:bg-red-950/50 border-red-300 dark:border-red-700'
+                          : 'bg-emerald-50 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-800'
+                      }`}
+                    >
+                      <div className="text-slate-600 dark:text-slate-300">Diferença</div>
                       <div
-                        className={`font-mono font-semibold mt-0.5 ${
-                          (turno.diferenca ?? 0) !== 0 ? 'text-red-700 dark:text-red-400' : 'text-emerald-700 dark:text-emerald-400'
+                        className={`font-mono text-lg font-bold mt-0.5 tabular-nums ${
+                          temDivergencia
+                            ? 'text-red-700 dark:text-red-400'
+                            : 'text-emerald-700 dark:text-emerald-400'
                         }`}
                       >
-                        {formatBRL(turno.diferenca ?? 0)}
+                        {temDivergencia ? formatBRL(turno.diferenca ?? 0) : 'R$ 0,00 (OK)'}
                       </div>
                     </div>
-                    <div>
-                      <div className="text-slate-500 dark:text-slate-400">
-                        Novidades / Ocorrências
-                      </div>
-                      <div className="font-mono font-semibold mt-0.5">
-                        {checks.length} item(ns) · {ocs.length} ocorrência(s)
+                    <div className="p-3.5 rounded-lg bg-[#F7F5FC] dark:bg-[#140E2A] border border-[#E4E1F0] dark:border-[#2F2357]">
+                      <div className="text-slate-500 dark:text-slate-400">Alertas do turno</div>
+                      <div className="font-mono text-sm font-bold text-slate-900 dark:text-white mt-1 space-y-0.5">
+                        <div>{checks.length} novidade(s) · {ocs.length} ocorrência(s)</div>
+                        <div className={pendsAbertasTurno > 0 ? 'text-amber-700 dark:text-amber-400' : 'text-slate-500 font-normal text-xs'}>
+                          {pendsAbertasTurno} pendência(s) em aberto
+                        </div>
                       </div>
                     </div>
                   </div>
                 )}
 
                 {p.observacoes && (
-                  <div className="text-xs text-slate-700 dark:text-slate-300 bg-[#F7F5FC] dark:bg-[#140E2A]/60 p-3 rounded-lg border border-[#E4E1F0] dark:border-[#2F2357] whitespace-pre-line">
-                    <span className="font-semibold">Observações: </span>
+                  <div className="text-xs text-slate-900 dark:text-slate-100 bg-[#EFEAFA] dark:bg-[#241A47] p-4 rounded-lg border-l-4 border-[#362569] dark:border-[#E4FE43] whitespace-pre-line">
+                    <div className="font-bold text-[#362569] dark:text-[#E4FE43] mb-1">
+                      Observações da passagem
+                    </div>
                     {p.observacoes}
                   </div>
                 )}
 
+                {pends.length > 0 && (
+                  <div className="text-xs space-y-1.5 bg-amber-50 dark:bg-amber-950/35 p-4 rounded-lg border-l-4 border-amber-500">
+                    <div className="font-bold text-amber-900 dark:text-amber-300">
+                      Pendências transmitidas ({pendsAbertasTurno} em aberto)
+                    </div>
+                    {pends.map((pd) => (
+                      <div key={pd.id} className="text-amber-950 dark:text-amber-100">
+                        • <strong>{pd.descricao}</strong>{' '}
+                        <span className="opacity-75">
+                          ({pd.resolvida_em ? 'Resolvida' : 'Em aberto'})
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
                 {checks.length > 0 && (
-                  <div className="text-xs space-y-1">
-                    <div className="font-semibold text-slate-700 dark:text-slate-300">
-                      Itens do checklist com novidade:
+                  <div className="text-xs space-y-1.5 bg-[#F7F5FC] dark:bg-[#140E2A] p-3.5 rounded-lg border border-[#E4E1F0] dark:border-[#2F2357]">
+                    <div className="font-bold text-slate-800 dark:text-slate-200">
+                      Itens do checklist com novidade ({checks.length}):
                     </div>
                     {checks.map((c) => (
-                      <div key={c.id} className="text-slate-600 dark:text-slate-400">
-                        •{' '}
-                        {state.itens_checklist.find((i) => i.id === c.item_id)?.nome ||
-                          `#${c.item_id}`}{' '}
+                      <div key={c.id} className="text-slate-700 dark:text-slate-300">
+                        • <strong>{state.itens_checklist.find((i) => i.id === c.item_id)?.nome || `#${c.item_id}`}</strong>{' '}
                         ({labelStatusItem(c.status)}): {c.descricao}
                       </div>
                     ))}
@@ -287,29 +446,13 @@ export function PassagemView({
                 )}
 
                 {ocs.length > 0 && (
-                  <div className="text-xs space-y-1">
-                    <div className="font-semibold text-slate-700 dark:text-slate-300">
-                      Ocorrências registradas neste turno:
+                  <div className="text-xs space-y-1.5 bg-[#F7F5FC] dark:bg-[#140E2A] p-3.5 rounded-lg border border-[#E4E1F0] dark:border-[#2F2357]">
+                    <div className="font-bold text-slate-800 dark:text-slate-200">
+                      Ocorrências registradas neste turno ({ocs.length}):
                     </div>
                     {ocs.map((o) => (
-                      <div key={o.id} className="text-slate-600 dark:text-slate-400">
+                      <div key={o.id} className="text-slate-700 dark:text-slate-300">
                         • <strong>{o.titulo}</strong> ({o.categoria}): {o.descricao}
-                      </div>
-                    ))}
-                  </div>
-                )}
-
-                {pends.length > 0 && (
-                  <div className="text-xs space-y-1">
-                    <div className="font-semibold text-slate-700 dark:text-slate-300">
-                      Pendências transmitidas:
-                    </div>
-                    {pends.map((pd) => (
-                      <div key={pd.id} className="text-slate-600 dark:text-slate-400">
-                        • {pd.descricao}{' '}
-                        <span className="text-slate-400">
-                          ({pd.resolvida_em ? 'Resolvida' : 'Em aberto'})
-                        </span>
                       </div>
                     ))}
                   </div>

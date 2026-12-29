@@ -406,6 +406,7 @@ export default function App() {
           {route === 'checklist' && (
             <ChecklistView
               state={state}
+              usuario={session.usuario}
               turnoAtivo={turnoAtivo}
               onRefresh={refreshState}
               onNotify={notify}
@@ -415,6 +416,7 @@ export default function App() {
           {route === 'financeiro' && (
             <FinanceiroView
               state={state}
+              usuario={session.usuario}
               turnoAtivo={turnoAtivo}
               onRefresh={refreshState}
               onNotify={notify}
@@ -424,6 +426,7 @@ export default function App() {
           {route === 'ocorrencias' && (
             <OcorrenciasView
               state={state}
+              usuario={session.usuario}
               turnoAtivo={turnoAtivo}
               onRefresh={refreshState}
               onNotify={notify}

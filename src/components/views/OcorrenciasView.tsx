@@ -7,6 +7,7 @@ import {
   Paperclip,
   Plus,
   Save,
+  Trash2,
   X,
 } from 'lucide-react';
 import React, { useMemo, useState } from 'react';
@@ -23,11 +24,13 @@ import {
   type Ocorrencia,
   type SituacaoOcorrencia,
   type Turno,
+  type UsuarioPublico,
   type ViewRoute,
 } from '../../types/domain';
 
 interface OcorrenciasViewProps {
   state: AppStatePayload;
+  usuario: UsuarioPublico;
   turnoAtivo: Turno | null;
   onRefresh: () => Promise<void>;
   onNotify: (msg: string, type?: 'ok' | 'err') => void;
@@ -36,6 +39,7 @@ interface OcorrenciasViewProps {
 
 export function OcorrenciasView({
   state,
+  usuario,
   turnoAtivo,
   onRefresh,
   onNotify,
@@ -53,6 +57,10 @@ export function OcorrenciasView({
   const [filtroSituacao, setFiltroSituacao] = useState<'TODAS' | SituacaoOcorrencia>('TODAS');
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+  const [confirmDeleteOcId, setConfirmDeleteOcId] = useState<number | null>(null);
+  const [deletingOcId, setDeletingOcId] = useState<number | null>(null);
+
+  const isAdmin = usuario.perfil === 'ADMINISTRADOR';
 
   // Inline editing for follow-up updates on existing occurrences
   const [editingOcId, setEditingOcId] = useState<number | null>(null);
@@ -190,6 +198,20 @@ export function OcorrenciasView({
       }
     };
     reader.readAsDataURL(file);
+  }
+
+  async function handleAdminExcluirOc(id: number) {
+    setDeletingOcId(id);
+    try {
+      await apiRequest(`/api/admin/ocorrencias/${id}`, { method: 'DELETE' });
+      setConfirmDeleteOcId(null);
+      await onRefresh();
+      onNotify(`Ocorrência #${id} excluída permanentemente.`, 'ok');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Erro ao excluir ocorrência.', 'err');
+    } finally {
+      setDeletingOcId(null);
+    }
   }
 
   const getUserName = (id: number | null | undefined) => {
@@ -497,6 +519,35 @@ export function OcorrenciasView({
                           }}
                         />
                       </label>
+                      {isAdmin &&
+                        (confirmDeleteOcId === oc.id ? (
+                          <div className="inline-flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              disabled={deletingOcId === oc.id}
+                              onClick={() => void handleAdminExcluirOc(oc.id)}
+                              className="px-2.5 py-1.5 text-xs font-semibold rounded-lg bg-red-700 hover:bg-red-800 text-white disabled:opacity-50 cursor-pointer"
+                            >
+                              {deletingOcId === oc.id ? '...' : 'Confirmar'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteOcId(null)}
+                              className="px-2.5 py-1.5 text-xs font-medium rounded-lg border border-[#DFDCEB] dark:border-[#372866] cursor-pointer"
+                            >
+                              Cancelar
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteOcId(oc.id)}
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg border border-red-200 dark:border-red-900/60 text-red-700 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            <span>Excluir</span>
+                          </button>
+                        ))}
                     </div>
                   </div>
 

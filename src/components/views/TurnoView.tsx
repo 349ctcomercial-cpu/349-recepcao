@@ -9,7 +9,7 @@ import {
   Trash2,
   Wallet,
 } from 'lucide-react';
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { apiRequest } from '../../lib/api';
 import {
   calcularResumoFinanceiro,
@@ -26,7 +26,7 @@ interface TurnoViewProps {
   state: AppStatePayload;
   usuario: UsuarioPublico;
   turnoAtivo: Turno | null;
-  onSelectTurno: (id: number) => void;
+  onSelectTurno: (id: number | null) => void;
   onRefresh: () => Promise<void>;
   onNotify: (msg: string, type?: 'ok' | 'err') => void;
   onNavigate?: (route: ViewRoute) => void;
@@ -58,6 +58,58 @@ export function TurnoView({
   const [confirmCloseModal, setConfirmCloseModal] = useState(false);
   const [submittingClose, setSubmittingClose] = useState(false);
   const [closeError, setCloseError] = useState<string | null>(null);
+  const [deleteTargetTurno, setDeleteTargetTurno] = useState<Turno | null>(null);
+  const [deletingTurno, setDeletingTurno] = useState(false);
+  const [deleteTurnoError, setDeleteTurnoError] = useState<string | null>(null);
+
+  const isAdmin = usuario.perfil === 'ADMINISTRADOR';
+  const hojeStr = useMemo(() => todayISO(), []);
+
+  // Smart lookup: prefer latest shift on the SAME dataOp, otherwise latest closed shift prior to dataOp
+  const turnoAnterior = useMemo(() => {
+    const doDia = state.turnos
+      .filter((t) => t.data_operacao === dataOp)
+      .sort((a, b) => b.id - a.id);
+    if (doDia.length > 0) return doDia[0];
+
+    const anteriores = state.turnos
+      .filter((t) => t.data_operacao < dataOp && t.status === 'ENCERRADO')
+      .sort((a, b) => b.id - a.id);
+    if (anteriores.length > 0) return anteriores[0];
+
+    return state.turnos.find((t) => t.status === 'ENCERRADO') || null;
+  }, [state.turnos, dataOp]);
+
+  const valorEsperadoAnterior = useMemo(() => {
+    if (!turnoAnterior) return null;
+    if (turnoAnterior.valor_entregue !== null) return turnoAnterior.valor_entregue;
+    if (turnoAnterior.saldo_esperado !== null) return turnoAnterior.saldo_esperado;
+    return turnoAnterior.valor_inicial;
+  }, [turnoAnterior]);
+
+  const [receberEsperado, setReceberEsperado] = useState(true);
+
+  useEffect(() => {
+    if (!isAdmin && dataOp !== hojeStr) {
+      setDataOp(hojeStr);
+    }
+  }, [isAdmin, dataOp, hojeStr]);
+
+  useEffect(() => {
+    if (valorEsperadoAnterior !== null && receberEsperado) {
+      setValorInicial((valorEsperadoAnterior / 100).toFixed(2).replace('.', ','));
+    }
+    if (turnoAnterior && !entreguePor) {
+      const u = state.usuarios.find((usr) => usr.id === turnoAnterior.usuario_id);
+      if (u) setEntreguePor(String(u.funcionario_id));
+    }
+  }, [valorEsperadoAnterior, receberEsperado, turnoAnterior?.id]);
+
+  const valorInicialCentavos = parseBRLToCentavos(valorInicial);
+  const diferencaAbertura =
+    valorEsperadoAnterior !== null && valorInicialCentavos !== null
+      ? valorInicialCentavos - valorEsperadoAnterior
+      : null;
 
   const resumoAtivo = useMemo(() => {
     if (!turnoAtivo) return null;
@@ -81,16 +133,31 @@ export function TurnoView({
       onNotify(msg, 'err');
       return;
     }
+    const efetivoCentavos =
+      receberEsperado && valorEsperadoAnterior !== null ? valorEsperadoAnterior : centavos;
+    const obsFinalAbrir = (() => {
+      const base = obsIniciais.trim();
+      if (
+        valorEsperadoAnterior !== null &&
+        !receberEsperado &&
+        efetivoCentavos !== valorEsperadoAnterior
+      ) {
+        const nota = `[Abertura com diferença] Esperado do turno anterior #${turnoAnterior?.id}: ${formatBRL(valorEsperadoAnterior)} · Recebido informado: ${formatBRL(efetivoCentavos)} (diferença: ${formatBRL(efetivoCentavos - valorEsperadoAnterior)}).`;
+        return base ? `${base}\n${nota}` : nota;
+      }
+      return base || null;
+    })();
+
     setSubmittingOpen(true);
     try {
       const criado = await apiRequest<Turno>('/api/turnos/abrir', {
         method: 'POST',
         body: {
-          data_operacao: dataOp,
+          data_operacao: isAdmin ? dataOp : hojeStr,
           configuracao_id: configId,
-          valor_inicial: centavos,
+          valor_inicial: efetivoCentavos,
           entregue_por: entreguePor ? Number(entreguePor) : null,
-          observacoes: obsIniciais.trim() || null,
+          observacoes: obsFinalAbrir,
         },
       });
       setObsIniciais('');
@@ -171,6 +238,28 @@ export function TurnoView({
       setConfirmCloseModal(false);
     } finally {
       setSubmittingClose(false);
+    }
+  }
+
+  async function handleAdminExcluirTurno() {
+    if (!deleteTargetTurno) return;
+    setDeletingTurno(true);
+    setDeleteTurnoError(null);
+    try {
+      await apiRequest(`/api/admin/turnos/${deleteTargetTurno.id}`, { method: 'DELETE' });
+      const removedId = deleteTargetTurno.id;
+      setDeleteTargetTurno(null);
+      if (turnoAtivo?.id === removedId) {
+        onSelectTurno(null);
+      }
+      await onRefresh();
+      onNotify(`Turno #${removedId} excluído permanentemente.`, 'ok');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Erro ao excluir turno.';
+      setDeleteTurnoError(msg);
+      onNotify(msg, 'err');
+    } finally {
+      setDeletingTurno(false);
     }
   }
 
@@ -287,10 +376,16 @@ export function TurnoView({
                 <input
                   type="date"
                   required
-                  value={dataOp}
+                  disabled={!isAdmin}
+                  value={isAdmin ? dataOp : hojeStr}
                   onChange={(e) => setDataOp(e.target.value)}
-                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#DFDCEB] dark:border-[#372866] bg-white dark:bg-[#140E2A] focus:outline-none focus:ring-2 focus:ring-[#4E3596]/30"
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#DFDCEB] dark:border-[#372866] bg-white dark:bg-[#140E2A] disabled:bg-slate-100 dark:disabled:bg-[#1D1538] disabled:text-slate-600 dark:disabled:text-slate-300 disabled:cursor-not-allowed focus:outline-none focus:ring-2 focus:ring-[#4E3596]/30"
                 />
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
+                  {isAdmin
+                    ? 'Admin: pode abrir turnos em qualquer data.'
+                    : 'Somente a data de hoje é permitida.'}
+                </p>
               </div>
 
               <div>
@@ -311,22 +406,75 @@ export function TurnoView({
               </div>
             </div>
 
+            {valorEsperadoAnterior !== null && turnoAnterior && (
+              <div className="p-3.5 rounded-lg bg-[#F7F5FC] dark:bg-[#140E2A] border border-[#E4E1F0] dark:border-[#2F2357] space-y-2.5">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div>
+                    <div className="text-[11px] font-semibold text-[#362569] dark:text-[#E4FE43]">
+                      Valor esperado do turno anterior (#{turnoAnterior.id} ·{' '}
+                      {turnoAnterior.data_operacao === dataOp
+                        ? 'mesmo dia'
+                        : formatDateBR(turnoAnterior.data_operacao)}
+                      )
+                    </div>
+                    <input
+                      type="text"
+                      readOnly
+                      value={formatBRL(valorEsperadoAnterior)}
+                      className="mt-1 w-44 px-3 py-1.5 text-sm font-mono font-bold tabular-nums rounded-lg border border-[#DFDCEB] dark:border-[#372866] bg-slate-100 dark:bg-[#1F173B] text-slate-900 dark:text-[#E4FE43] cursor-not-allowed"
+                    />
+                  </div>
+                  <label className="inline-flex items-start gap-2 text-xs text-slate-700 dark:text-slate-200 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={receberEsperado}
+                      onChange={(e) => {
+                        const checked = e.target.checked;
+                        setReceberEsperado(checked);
+                        if (checked) {
+                          setValorInicial((valorEsperadoAnterior / 100).toFixed(2).replace('.', ','));
+                        }
+                      }}
+                      className="mt-0.5 rounded border-[#DFDCEB] accent-[#362569]"
+                    />
+                    <span>
+                      <strong>Recebido exatamente o valor esperado</strong>
+                      <span className="block text-[11px] text-slate-500 dark:text-slate-400">
+                        Desmarque para informar outro valor contado
+                      </span>
+                    </span>
+                  </label>
+                </div>
+
+                {!receberEsperado && diferencaAbertura !== null && diferencaAbertura !== 0 && (
+                  <div className="p-2.5 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800 text-[11px] text-amber-900 dark:text-amber-200">
+                    <strong>Diferença na abertura:</strong>{' '}
+                    <span className="font-mono font-semibold">{formatBRL(diferencaAbertura)}</span>{' '}
+                    ({diferencaAbertura > 0 ? 'a mais' : 'a menos'} do que o esperado). Essa diferença será registrada automaticamente nas observações de abertura.
+                  </div>
+                )}
+              </div>
+            )}
+
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
                 <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-                  Dinheiro inicial na gaveta (R$)
+                  Valor efetivamente recebido (R$)
                 </label>
                 <input
                   type="text"
                   required
                   inputMode="decimal"
+                  disabled={valorEsperadoAnterior !== null && receberEsperado}
                   value={valorInicial}
                   onChange={(e) => setValorInicial(e.target.value)}
                   placeholder="150,00"
-                  className="w-full px-3 py-2 text-sm font-mono tabular-nums rounded-lg border border-[#DFDCEB] dark:border-[#372866] bg-white dark:bg-[#140E2A] focus:outline-none focus:ring-2 focus:ring-[#4E3596]/30"
+                  className="w-full px-3 py-2 text-sm font-mono tabular-nums rounded-lg border border-[#DFDCEB] dark:border-[#372866] bg-white dark:bg-[#140E2A] disabled:bg-slate-100 dark:disabled:bg-[#1D1538] disabled:text-slate-600 dark:disabled:text-slate-300 disabled:cursor-not-allowed focus:outline-none focus:ring-2 focus:ring-[#4E3596]/30"
                 />
                 <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
-                  Fundo de troco contado ao começar.
+                  {valorEsperadoAnterior !== null && receberEsperado
+                    ? 'Travado no valor esperado do turno anterior.'
+                    : 'Fundo de troco realmente contado na gaveta.'}
                 </p>
               </div>
 
@@ -431,15 +579,32 @@ export function TurnoView({
                     -{formatBRL(resumoAtivo.retiradas)}
                   </span>
                 </div>
-                <div className="flex justify-between">
-                  <span className="text-slate-500 dark:text-slate-400">Ajustes autorizados</span>
-                  <span className="font-mono tabular-nums">{formatBRL(resumoAtivo.ajustes)}</span>
-                </div>
-                <div className="flex justify-between pt-2 border-t border-[#DFDCEB] dark:border-[#372866] text-sm font-semibold">
-                  <span>Saldo esperado na gaveta</span>
+                <div
+                  className={`flex justify-between ${
+                    resumoAtivo.ajustes !== 0
+                      ? 'px-2.5 py-1.5 rounded bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-300 font-semibold'
+                      : ''
+                  }`}
+                >
+                  <span>Ajustes aplicados</span>
                   <span className="font-mono tabular-nums">
-                    {formatBRL(resumoAtivo.saldo_esperado)}
+                    {resumoAtivo.ajustes > 0
+                      ? `+${formatBRL(resumoAtivo.ajustes)}`
+                      : formatBRL(resumoAtivo.ajustes)}
                   </span>
+                </div>
+                <div className="pt-2 border-t border-[#DFDCEB] dark:border-[#372866]">
+                  <div className="flex justify-between text-sm font-semibold">
+                    <span>Saldo esperado na gaveta</span>
+                    <span className="font-mono tabular-nums text-[#362569] dark:text-[#E4FE43]">
+                      {formatBRL(resumoAtivo.saldo_esperado)}
+                    </span>
+                  </div>
+                  {resumoAtivo.ajustes !== 0 && (
+                    <div className="text-[11px] text-amber-700 dark:text-amber-400 mt-1 text-right">
+                      Previsão ajustada automaticamente com os lançamentos de ajuste.
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -607,12 +772,13 @@ export function TurnoView({
                 <th className="text-right font-medium px-4 py-2.5">Entregue</th>
                 <th className="text-right font-medium px-4 py-2.5">Diferença</th>
                 <th className="text-right font-medium px-4 py-2.5">Seleção</th>
+                {isAdmin && <th className="text-right font-medium px-4 py-2.5">Admin</th>}
               </tr>
             </thead>
             <tbody className="divide-y divide-[#EEEBF6] dark:divide-[#281E4A]">
               {state.turnos.length === 0 ? (
                 <tr>
-                  <td colSpan={9} className="text-center py-8 text-slate-500 dark:text-slate-400">
+                  <td colSpan={isAdmin ? 10 : 9} className="text-center py-8 text-slate-500 dark:text-slate-400">
                     Nenhum turno registrado até o momento. Use o formulário acima para abrir o primeiro turno.
                   </td>
                 </tr>
@@ -682,6 +848,25 @@ export function TurnoView({
                           <span className="text-slate-400">Encerrado</span>
                         )}
                       </td>
+                      {isAdmin && (
+                        <td
+                          className="px-4 py-2.5 text-right whitespace-nowrap"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setDeleteTurnoError(null);
+                              setDeleteTargetTurno(t);
+                            }}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium rounded-lg border border-red-200 dark:border-red-900/60 text-red-700 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 cursor-pointer"
+                            title="Excluir turno (Admin)"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                            <span>Excluir</span>
+                          </button>
+                        </td>
+                      )}
                     </tr>
                   );
                 })
@@ -690,6 +875,50 @@ export function TurnoView({
           </table>
         </div>
       </section>
+
+      {/* Admin Delete Shift Modal */}
+      {isAdmin && deleteTargetTurno && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50">
+          <div className="bg-white dark:bg-[#1B1336] border border-[#E4E1F0] dark:border-[#2F2357] rounded-xl max-w-md w-full p-6 space-y-4">
+            <h3 className="text-base font-semibold text-red-700 dark:text-red-400">
+              Excluir turno #{deleteTargetTurno.id} ({labelStatusTurno(deleteTargetTurno.status)})
+            </h3>
+            <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+              Esta ação é exclusiva do Administrador e remove permanentemente o turno de{' '}
+              <strong>{formatDateBR(deleteTargetTurno.data_operacao)}</strong> ({getCfgName(deleteTargetTurno.configuracao_id)}),
+              junto com todos os registros vinculados (caixa, checklist, ocorrências, anexos, pendências e passagem de serviço).
+            </p>
+            {deleteTurnoError && (
+              <div className="flex items-start gap-2 p-3 rounded-lg bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900/60 text-xs text-red-700 dark:text-red-300">
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>{deleteTurnoError}</span>
+              </div>
+            )}
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                disabled={deletingTurno}
+                onClick={() => {
+                  setDeleteTargetTurno(null);
+                  setDeleteTurnoError(null);
+                }}
+                className="px-4 py-2 text-xs font-medium rounded-lg border border-[#DFDCEB] dark:border-[#372866] hover:bg-[#F7F5FC] dark:hover:bg-[#261B4B] cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={deletingTurno}
+                onClick={() => void handleAdminExcluirTurno()}
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg bg-red-700 hover:bg-red-800 text-white disabled:opacity-60 cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>{deletingTurno ? 'Excluindo...' : 'Confirmar exclusão'}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Confirmation Modal */}
       {confirmCloseModal && turnoAtivo && resumoAtivo && (

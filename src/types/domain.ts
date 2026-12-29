@@ -69,6 +69,13 @@ export interface ItemChecklist {
   ativo: boolean;
 }
 
+export interface PlanoAcademia {
+  id: string;
+  nome: string;
+  valor_padrao: number | null; // centavos
+  ativo: boolean;
+}
+
 export interface RegistroChecklist {
   id: number;
   turno_id: number;
@@ -201,6 +208,7 @@ export interface AppStatePayload {
   auditoria: RegistroAuditoria[];
   backups: BackupRegistro[];
   configuracoes_sistema: Record<string, string>;
+  planos: PlanoAcademia[];
   terminais_conectados: TerminalConectado[];
 }
 

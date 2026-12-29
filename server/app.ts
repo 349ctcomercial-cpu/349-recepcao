@@ -583,6 +583,24 @@ export function createApiApp(options?: {
         }
       }
 
+      const parsePlanosConfig = (raw?: string) => {
+        const defaults = [
+          { id: 'plano_mensal', nome: 'Mensal', valor_padrao: null as number | null, ativo: true },
+          { id: 'plano_trimestral', nome: 'Trimestral', valor_padrao: null as number | null, ativo: true },
+          { id: 'plano_semestral', nome: 'Semestral', valor_padrao: null as number | null, ativo: true },
+          { id: 'plano_anual', nome: 'Anual', valor_padrao: null as number | null, ativo: true },
+          { id: 'plano_diaria', nome: 'Diária / Avulso', valor_padrao: null as number | null, ativo: true },
+        ];
+        if (!raw) return defaults;
+        try {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed)) return parsed;
+        } catch {
+          // ignore malformed JSON
+        }
+        return defaults;
+      };
+
       res.json({
         estabelecimento:
           configSistema.estabelecimento || 'Livro Digital de Passagem de Serviço',
@@ -639,6 +657,7 @@ export function createApiApp(options?: {
         auditoria,
         backups,
         configuracoes_sistema: configSistema,
+        planos: parsePlanosConfig(configSistema.planos_academia),
         terminais_conectados: getTerminals(),
       });
     } catch (err) {
@@ -658,6 +677,20 @@ export function createApiApp(options?: {
       const data = schema.parse(req.body);
       const { usuario, terminal } = req.auth!;
       const sb = getSupabaseAdmin();
+
+      const hojeBrasilia = new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'America/Sao_Paulo',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+      }).format(new Date());
+
+      if (usuario.perfil !== 'ADMINISTRADOR' && data.data_operacao !== hojeBrasilia) {
+        const [y, m, d] = hojeBrasilia.split('-');
+        throw new Error(
+          `FORBIDDEN: Apenas administradores podem abrir turnos de dias anteriores ou futuros. Use a data de hoje (${d}/${m}/${y}).`
+        );
+      }
 
       const { data: inserted, error } = await sb
         .from('turnos')
@@ -1624,6 +1657,307 @@ export function createApiApp(options?: {
     }
   });
 
+  const isMissingRpc = (err: { code?: string; message?: string } | null | undefined) =>
+    Boolean(
+      err &&
+        (err.code === 'PGRST202' ||
+          err.code === '42883' ||
+          /could not find the function|does not exist/i.test(err.message || ''))
+    );
+
+  const isProtectedTriggerErr = (err: { message?: string } | null | undefined) =>
+    Boolean(err && /registro protegido/i.test(err.message || ''));
+
+  app.delete('/api/admin/turnos/:id', requireAuth, requireRole('ADMINISTRADOR'), async (req: AuthRequest, res) => {
+    try {
+      const id = Number(req.params.id);
+      if (!Number.isInteger(id) || id <= 0) {
+        throw new Error('BAD_REQUEST: ID de turno inválido.');
+      }
+      const sb = getSupabaseAdmin();
+
+      const { data: turno, error: tErr } = await sb
+        .from('turnos')
+        .select('*')
+        .eq('id', id)
+        .maybeSingle();
+      if (tErr || !turno) {
+        throw new Error('NOT_FOUND: Turno não encontrado.');
+      }
+
+      // Collect attachment storage paths before deleting DB rows
+      const { data: ocs } = await sb.from('ocorrencias').select('id').eq('turno_id', id);
+      const ocIds = (ocs || []).map((o) => o.id);
+      let attachmentPaths: string[] = [];
+      if (ocIds.length > 0) {
+        const { data: anexos } = await sb.from('anexos').select('caminho').in('ocorrencia_id', ocIds);
+        attachmentPaths = (anexos || []).map((a) => String(a.caminho)).filter(Boolean);
+      }
+
+      const rpcRes = await sb.rpc('admin_excluir_turno', { p_turno_id: id });
+      if (rpcRes.error) {
+        if (!isMissingRpc(rpcRes.error)) {
+          throw mapPgError(rpcRes.error, 'Erro ao excluir turno');
+        }
+        // Fallback for open shifts when 0005 migration hasn't been executed yet
+        if (ocIds.length > 0) {
+          await sb.from('anexos').delete().in('ocorrencia_id', ocIds);
+          const { error: oDelErr } = await sb.from('ocorrencias').delete().eq('turno_id', id);
+          if (oDelErr) throw mapPgError(oDelErr, 'Erro ao remover ocorrências do turno');
+        }
+        const { data: movs } = await sb
+          .from('movimentacoes_financeiras')
+          .select('id')
+          .eq('turno_id', id);
+        if (movs && movs.length > 0) {
+          throw new Error(
+            'CONFLICT: Este turno possui movimentações financeiras protegidas. Execute supabase/migrations/0005_admin_exclusao_total.sql no SQL Editor do Supabase para liberar a exclusão total pelo admin.'
+          );
+        }
+        await sb.from('registros_checklist').delete().eq('turno_id', id);
+        await sb.from('pendencias').delete().eq('turno_id', id);
+        const { error: pDelErr } = await sb.from('passagens_servico').delete().eq('turno_id', id);
+        if (pDelErr && isProtectedTriggerErr(pDelErr)) {
+          throw new Error(
+            'CONFLICT: Este turno possui passagem confirmada protegida. Execute supabase/migrations/0005_admin_exclusao_total.sql no SQL Editor do Supabase para liberar a exclusão total pelo admin.'
+          );
+        }
+        const { error: tDelErr } = await sb.from('turnos').delete().eq('id', id);
+        if (tDelErr) {
+          if (isProtectedTriggerErr(tDelErr)) {
+            throw new Error(
+              'CONFLICT: Este turno está encerrado e protegido. Execute supabase/migrations/0005_admin_exclusao_total.sql no SQL Editor do Supabase para liberar a exclusão total pelo admin.'
+            );
+          }
+          throw mapPgError(tDelErr, 'Erro ao excluir turno');
+        }
+      }
+
+      if (attachmentPaths.length > 0) {
+        await sb.storage.from(STORAGE_BUCKET).remove(attachmentPaths).catch(() => undefined);
+      }
+
+      await appendAudit({
+        tabela: 'turnos',
+        operacao: 'EXCLUIR_TURNO_ADMIN',
+        anterior: turno as Record<string, unknown>,
+        novo: null,
+        usuario_id: req.auth!.usuario.id,
+        usuario_login: req.auth!.usuario.login,
+        terminal: req.auth!.terminal,
+      });
+
+      await broadcastSync('turno:excluido', { turno_id: id });
+      res.json({ ok: true, id });
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  app.delete('/api/admin/movimentacoes/:id', requireAuth, requireRole('ADMINISTRADOR'), async (req: AuthRequest, res) => {
+    try {
+      const id = Number(req.params.id);
+      if (!Number.isInteger(id) || id <= 0) {
+        throw new Error('BAD_REQUEST: ID de movimentação inválido.');
+      }
+      const sb = getSupabaseAdmin();
+      const { data: mov } = await sb
+        .from('movimentacoes_financeiras')
+        .select('*')
+        .eq('id', id)
+        .maybeSingle();
+      if (!mov) {
+        throw new Error('NOT_FOUND: Movimentação não encontrada.');
+      }
+
+      const rpcRes = await sb.rpc('admin_excluir_movimentacao', { p_mov_id: id });
+      if (rpcRes.error) {
+        if (isMissingRpc(rpcRes.error)) {
+          throw new Error(
+            'CONFLICT: Para excluir lançamentos do caixa pelo admin, execute supabase/migrations/0005_admin_exclusao_total.sql no SQL Editor do Supabase.'
+          );
+        }
+        throw mapPgError(rpcRes.error, 'Erro ao excluir movimentação');
+      }
+
+      await appendAudit({
+        tabela: 'movimentacoes_financeiras',
+        operacao: 'EXCLUIR_MOVIMENTACAO_ADMIN',
+        anterior: mov as Record<string, unknown>,
+        novo: (rpcRes.data as Record<string, unknown>) || null,
+        usuario_id: req.auth!.usuario.id,
+        usuario_login: req.auth!.usuario.login,
+        terminal: req.auth!.terminal,
+      });
+
+      await broadcastSync('movimentacao:excluida', { movimentacao_id: id });
+      res.json({ ok: true, id });
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  app.delete('/api/admin/ocorrencias/:id', requireAuth, requireRole('ADMINISTRADOR'), async (req: AuthRequest, res) => {
+    try {
+      const id = Number(req.params.id);
+      if (!Number.isInteger(id) || id <= 0) {
+        throw new Error('BAD_REQUEST: ID de ocorrência inválido.');
+      }
+      const sb = getSupabaseAdmin();
+      const { data: oc } = await sb.from('ocorrencias').select('*').eq('id', id).maybeSingle();
+      if (!oc) {
+        throw new Error('NOT_FOUND: Ocorrência não encontrada.');
+      }
+
+      const { data: anexos } = await sb.from('anexos').select('caminho').eq('ocorrencia_id', id);
+      const attachmentPaths = (anexos || []).map((a) => String(a.caminho)).filter(Boolean);
+
+      const rpcRes = await sb.rpc('admin_excluir_ocorrencia', { p_oc_id: id });
+      if (rpcRes.error) {
+        if (!isMissingRpc(rpcRes.error)) {
+          throw mapPgError(rpcRes.error, 'Erro ao excluir ocorrência');
+        }
+        await sb.from('anexos').delete().eq('ocorrencia_id', id);
+        const { error: delErr } = await sb.from('ocorrencias').delete().eq('id', id);
+        if (delErr) throw mapPgError(delErr, 'Erro ao excluir ocorrência');
+      }
+
+      if (attachmentPaths.length > 0) {
+        await sb.storage.from(STORAGE_BUCKET).remove(attachmentPaths).catch(() => undefined);
+      }
+
+      await appendAudit({
+        tabela: 'ocorrencias',
+        operacao: 'EXCLUIR_OCORRENCIA_ADMIN',
+        anterior: oc as Record<string, unknown>,
+        novo: null,
+        usuario_id: req.auth!.usuario.id,
+        usuario_login: req.auth!.usuario.login,
+        terminal: req.auth!.terminal,
+      });
+
+      await broadcastSync('ocorrencia:excluida', { ocorrencia_id: id });
+      res.json({ ok: true, id });
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  app.delete('/api/admin/passagens/:id', requireAuth, requireRole('ADMINISTRADOR'), async (req: AuthRequest, res) => {
+    try {
+      const id = Number(req.params.id);
+      if (!Number.isInteger(id) || id <= 0) {
+        throw new Error('BAD_REQUEST: ID de passagem inválido.');
+      }
+      const sb = getSupabaseAdmin();
+      const { data: pass } = await sb
+        .from('passagens_servico')
+        .select('*')
+        .eq('id', id)
+        .maybeSingle();
+      if (!pass) {
+        throw new Error('NOT_FOUND: Passagem não encontrada.');
+      }
+
+      const rpcRes = await sb.rpc('admin_excluir_passagem', { p_pass_id: id });
+      if (rpcRes.error) {
+        if (!isMissingRpc(rpcRes.error)) {
+          throw mapPgError(rpcRes.error, 'Erro ao excluir passagem');
+        }
+        const { error: delErr } = await sb.from('passagens_servico').delete().eq('id', id);
+        if (delErr) {
+          if (isProtectedTriggerErr(delErr)) {
+            throw new Error(
+              'CONFLICT: Esta passagem já foi confirmada. Execute supabase/migrations/0005_admin_exclusao_total.sql no SQL Editor do Supabase para liberar a exclusão pelo admin.'
+            );
+          }
+          throw mapPgError(delErr, 'Erro ao excluir passagem');
+        }
+      }
+
+      await appendAudit({
+        tabela: 'passagens_servico',
+        operacao: 'EXCLUIR_PASSAGEM_ADMIN',
+        anterior: pass as Record<string, unknown>,
+        novo: null,
+        usuario_id: req.auth!.usuario.id,
+        usuario_login: req.auth!.usuario.login,
+        terminal: req.auth!.terminal,
+      });
+
+      await broadcastSync('passagem:excluida', { passagem_id: id });
+      res.json({ ok: true, id });
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  app.delete('/api/admin/pendencias/:id', requireAuth, requireRole('ADMINISTRADOR'), async (req: AuthRequest, res) => {
+    try {
+      const id = Number(req.params.id);
+      if (!Number.isInteger(id) || id <= 0) {
+        throw new Error('BAD_REQUEST: ID de pendência inválido.');
+      }
+      const sb = getSupabaseAdmin();
+      const { data: pend } = await sb.from('pendencias').select('*').eq('id', id).maybeSingle();
+      if (!pend) {
+        throw new Error('NOT_FOUND: Pendência não encontrada.');
+      }
+      const { error: delErr } = await sb.from('pendencias').delete().eq('id', id);
+      if (delErr) throw mapPgError(delErr, 'Erro ao excluir pendência');
+
+      await appendAudit({
+        tabela: 'pendencias',
+        operacao: 'EXCLUIR_PENDENCIA_ADMIN',
+        anterior: pend as Record<string, unknown>,
+        novo: null,
+        usuario_id: req.auth!.usuario.id,
+        usuario_login: req.auth!.usuario.login,
+        terminal: req.auth!.terminal,
+      });
+
+      await broadcastSync('pendencia:excluida', { pendencia_id: id });
+      res.json({ ok: true, id });
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  app.delete('/api/admin/checklist/:id', requireAuth, requireRole('ADMINISTRADOR'), async (req: AuthRequest, res) => {
+    try {
+      const id = Number(req.params.id);
+      if (!Number.isInteger(id) || id <= 0) {
+        throw new Error('BAD_REQUEST: ID de registro de checklist inválido.');
+      }
+      const sb = getSupabaseAdmin();
+      const { data: reg } = await sb
+        .from('registros_checklist')
+        .select('*')
+        .eq('id', id)
+        .maybeSingle();
+      if (!reg) {
+        throw new Error('NOT_FOUND: Registro de checklist não encontrado.');
+      }
+      const { error: delErr } = await sb.from('registros_checklist').delete().eq('id', id);
+      if (delErr) throw mapPgError(delErr, 'Erro ao excluir registro de checklist');
+
+      await appendAudit({
+        tabela: 'registros_checklist',
+        operacao: 'EXCLUIR_CHECKLIST_ADMIN',
+        anterior: reg as Record<string, unknown>,
+        novo: null,
+        usuario_id: req.auth!.usuario.id,
+        usuario_login: req.auth!.usuario.login,
+        terminal: req.auth!.terminal,
+      });
+
+      await broadcastSync('checklist:excluido', { registro_id: id });
+      res.json({ ok: true, id });
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
   app.post('/api/admin/config-turnos', requireAuth, requireRole('ADMINISTRADOR'), async (req: AuthRequest, res) => {
     try {
       const schema = z.object({
@@ -1697,6 +2031,99 @@ export function createApiApp(options?: {
       }
       await broadcastSync('admin:config-sistema');
       res.json({ ok: true });
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  const loadPlanosArray = async (sb: ReturnType<typeof getSupabaseAdmin>) => {
+    const defaults = [
+      { id: 'plano_mensal', nome: 'Mensal', valor_padrao: null as number | null, ativo: true },
+      { id: 'plano_trimestral', nome: 'Trimestral', valor_padrao: null as number | null, ativo: true },
+      { id: 'plano_semestral', nome: 'Semestral', valor_padrao: null as number | null, ativo: true },
+      { id: 'plano_anual', nome: 'Anual', valor_padrao: null as number | null, ativo: true },
+      { id: 'plano_diaria', nome: 'Diária / Avulso', valor_padrao: null as number | null, ativo: true },
+    ];
+    const { data: row } = await sb
+      .from('configuracoes_sistema')
+      .select('valor')
+      .eq('chave', 'planos_academia')
+      .maybeSingle();
+    if (!row?.valor) return defaults;
+    try {
+      const parsed = JSON.parse(row.valor);
+      if (Array.isArray(parsed)) return parsed;
+    } catch {
+      // ignore
+    }
+    return defaults;
+  };
+
+  app.post('/api/admin/planos', requireAuth, requireRole('ADMINISTRADOR'), async (req: AuthRequest, res) => {
+    try {
+      const schema = z.object({
+        nome: z.string().trim().min(2).max(80),
+        valor_padrao: z.number().int().min(0).nullable().optional(),
+      });
+      const data = schema.parse(req.body);
+      const sb = getSupabaseAdmin();
+      const atual = await loadPlanosArray(sb);
+      const novo = {
+        id: `plano_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
+        nome: data.nome,
+        valor_padrao: data.valor_padrao ?? null,
+        ativo: true,
+      };
+      const lista = [...atual, novo];
+      const { error } = await sb
+        .from('configuracoes_sistema')
+        .upsert({ chave: 'planos_academia', valor: JSON.stringify(lista) });
+      if (error) throw mapPgError(error, 'Erro ao salvar plano');
+
+      await appendAudit({
+        tabela: 'configuracoes_sistema',
+        operacao: 'CRIAR_PLANO_ADMIN',
+        anterior: null,
+        novo,
+        usuario_id: req.auth!.usuario.id,
+        usuario_login: req.auth!.usuario.login,
+        terminal: req.auth!.terminal,
+      });
+
+      await broadcastSync('admin:planos');
+      res.status(201).json(novo);
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  app.delete('/api/admin/planos/:id', requireAuth, requireRole('ADMINISTRADOR'), async (req: AuthRequest, res) => {
+    try {
+      const planoId = String(req.params.id || '').trim();
+      if (!planoId) throw new Error('BAD_REQUEST: ID de plano inválido.');
+      const sb = getSupabaseAdmin();
+      const atual = await loadPlanosArray(sb);
+      const removido = atual.find((p: { id: string }) => p.id === planoId);
+      if (!removido) throw new Error('NOT_FOUND: Plano não encontrado.');
+      const lista = atual.filter((p: { id: string }) => p.id !== planoId);
+
+      const { error } = await sb
+        .from('configuracoes_sistema')
+        .upsert({ chave: 'planos_academia', valor: JSON.stringify(lista) });
+      if (error) throw mapPgError(error, 'Erro ao excluir plano');
+
+      await appendAudit({
+        tabela: 'configuracoes_sistema',
+        operacao: 'EXCLUIR_PLANO_ADMIN',
+        anterior: removido,
+        novo: null,
+        usuario_id: req.auth!.usuario.id,
+        usuario_login: req.auth!.usuario.login,
+        terminal: req.auth!.terminal,
+      });
+
+      await broadcastSync('admin:planos');
+      res.json({ ok: true, id: planoId });
     } catch (err) {
       handleError(res, err);
     }

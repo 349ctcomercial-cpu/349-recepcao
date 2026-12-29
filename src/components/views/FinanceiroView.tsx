@@ -6,6 +6,7 @@ import {
   CreditCard,
   Plus,
   SlidersHorizontal,
+  Trash2,
 } from 'lucide-react';
 import React, { useMemo, useState } from 'react';
 import { apiRequest } from '../../lib/api';
@@ -17,10 +18,17 @@ import {
   labelTipoMov,
   parseBRLToCentavos,
 } from '../../lib/format';
-import type { AppStatePayload, TipoMovimentacao, Turno, ViewRoute } from '../../types/domain';
+import type {
+  AppStatePayload,
+  TipoMovimentacao,
+  Turno,
+  UsuarioPublico,
+  ViewRoute,
+} from '../../types/domain';
 
 interface FinanceiroViewProps {
   state: AppStatePayload;
+  usuario: UsuarioPublico;
   turnoAtivo: Turno | null;
   onRefresh: () => Promise<void>;
   onNotify: (msg: string, type?: 'ok' | 'err') => void;
@@ -61,6 +69,7 @@ const OPERACOES: Array<{
 
 export function FinanceiroView({
   state,
+  usuario,
   turnoAtivo,
   onRefresh,
   onNotify,
@@ -77,6 +86,14 @@ export function FinanceiroView({
   const [filtroTipo, setFiltroTipo] = useState<'TODOS' | TipoMovimentacao>('TODOS');
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+  const [confirmDeleteMovId, setConfirmDeleteMovId] = useState<number | null>(null);
+  const [deletingMovId, setDeletingMovId] = useState<number | null>(null);
+
+  const isAdmin = usuario.perfil === 'ADMINISTRADOR';
+  const planosAtivos = useMemo(
+    () => (state.planos || []).filter((p) => p.ativo),
+    [state.planos]
+  );
 
   const movsTurno = useMemo(() => {
     if (!turnoAtivo) return state.movimentacoes_financeiras;
@@ -92,6 +109,17 @@ export function FinanceiroView({
     if (!turnoAtivo) return null;
     return calcularResumoFinanceiro(turnoAtivo.valor_inicial, movsTurno);
   }, [turnoAtivo, movsTurno]);
+
+  const valorDigitadoCentavos = parseBRLToCentavos(valorStr);
+  const previsaoAposLancamento = useMemo(() => {
+    if (!resumo || valorDigitadoCentavos === null || valorDigitadoCentavos === 0) return null;
+    if (tipo !== 'AJUSTE' && valorDigitadoCentavos < 0) return null;
+    const delta = tipo === 'RETIRADA' ? -valorDigitadoCentavos : valorDigitadoCentavos;
+    return {
+      delta,
+      novoSaldo: resumo.saldo_esperado + delta,
+    };
+  }, [resumo, valorDigitadoCentavos, tipo]);
 
   const opAtual = OPERACOES.find((o) => o.tipo === tipo)!;
 
@@ -159,6 +187,23 @@ export function FinanceiroView({
     }
   }
 
+  async function handleAdminExcluirMov(id: number) {
+    setDeletingMovId(id);
+    setFormError(null);
+    try {
+      await apiRequest(`/api/admin/movimentacoes/${id}`, { method: 'DELETE' });
+      setConfirmDeleteMovId(null);
+      await onRefresh();
+      onNotify(`Lançamento #${id} excluído e saldo recalculado.`, 'ok');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Erro ao excluir lançamento.';
+      setFormError(msg);
+      onNotify(msg, 'err');
+    } finally {
+      setDeletingMovId(null);
+    }
+  }
+
   const getUserName = (id: number) =>
     state.usuarios.find((u) => u.id === id)?.funcionario_nome || `#${id}`;
 
@@ -188,36 +233,55 @@ export function FinanceiroView({
 
       {/* Financial Summary Strip */}
       {resumo && (
-        <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">
+        <div className="grid grid-cols-2 lg:grid-cols-6 gap-3">
           <div className="bg-white dark:bg-[#1B1336] border border-[#E4E1F0] dark:border-[#2F2357] rounded-xl p-4">
-            <div className="text-[11px] text-slate-500 dark:text-slate-400">Valor inicial (troco)</div>
-            <div className="mt-1 text-lg font-mono font-semibold tabular-nums">
+            <div className="text-[11px] text-slate-500 dark:text-slate-400">Valor inicial</div>
+            <div className="mt-1 text-base font-mono font-semibold tabular-nums">
               {formatBRL(resumo.valor_inicial)}
             </div>
           </div>
           <div className="bg-white dark:bg-[#1B1336] border border-[#E4E1F0] dark:border-[#2F2357] rounded-xl p-4">
             <div className="text-[11px] text-slate-500 dark:text-slate-400">Entradas</div>
-            <div className="mt-1 text-lg font-mono font-semibold tabular-nums text-emerald-700 dark:text-emerald-400">
+            <div className="mt-1 text-base font-mono font-semibold tabular-nums text-emerald-700 dark:text-emerald-400">
               +{formatBRL(resumo.entradas)}
             </div>
           </div>
           <div className="bg-white dark:bg-[#1B1336] border border-[#E4E1F0] dark:border-[#2F2357] rounded-xl p-4">
             <div className="text-[11px] text-slate-500 dark:text-slate-400">Vendas de planos</div>
-            <div className="mt-1 text-lg font-mono font-semibold tabular-nums text-emerald-700 dark:text-emerald-400">
+            <div className="mt-1 text-base font-mono font-semibold tabular-nums text-emerald-700 dark:text-emerald-400">
               +{formatBRL(resumo.vendas_planos)}
             </div>
           </div>
           <div className="bg-white dark:bg-[#1B1336] border border-[#E4E1F0] dark:border-[#2F2357] rounded-xl p-4">
-            <div className="text-[11px] text-slate-500 dark:text-slate-400">Retiradas / Sangrias</div>
-            <div className="mt-1 text-lg font-mono font-semibold tabular-nums text-red-700 dark:text-red-400">
+            <div className="text-[11px] text-slate-500 dark:text-slate-400">Retiradas</div>
+            <div className="mt-1 text-base font-mono font-semibold tabular-nums text-red-700 dark:text-red-400">
               -{formatBRL(resumo.retiradas)}
             </div>
           </div>
+          <div
+            className={`border rounded-xl p-4 ${
+              resumo.ajustes !== 0
+                ? 'bg-amber-50 dark:bg-amber-950/35 border-amber-300 dark:border-amber-800'
+                : 'bg-white dark:bg-[#1B1336] border-[#E4E1F0] dark:border-[#2F2357]'
+            }`}
+          >
+            <div className="text-[11px] text-slate-600 dark:text-slate-300">Ajustes aplicados</div>
+            <div
+              className={`mt-1 text-base font-mono font-semibold tabular-nums ${
+                resumo.ajustes !== 0 ? 'text-amber-700 dark:text-amber-400' : 'text-slate-500'
+              }`}
+            >
+              {resumo.ajustes > 0 ? `+${formatBRL(resumo.ajustes)}` : formatBRL(resumo.ajustes)}
+            </div>
+          </div>
           <div className="col-span-2 lg:col-span-1 bg-[#362569] dark:bg-[#2B1D56] border border-[#362569] dark:border-[#493485] rounded-xl p-4 text-white">
-            <div className="text-[11px] text-slate-200">Saldo esperado na gaveta</div>
-            <div className="mt-1 text-lg font-mono font-semibold tabular-nums text-[#E4FE43]">
+            <div className="text-[11px] text-slate-200">Saldo esperado</div>
+            <div className="mt-1 text-base font-mono font-bold tabular-nums text-[#E4FE43]">
               {formatBRL(resumo.saldo_esperado)}
             </div>
+            {resumo.ajustes !== 0 && (
+              <div className="text-[10px] text-[#E4FE43]/85 mt-0.5">Já recalculado com ajustes</div>
+            )}
           </div>
         </div>
       )}
@@ -346,17 +410,72 @@ export function FinanceiroView({
               </div>
               <div>
                 <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-                  Plano vendido
+                  Plano vendido (lista do Admin)
                 </label>
-                <input
-                  type="text"
+                <select
                   required
-                  value={plano}
-                  onChange={(e) => setPlano(e.target.value)}
-                  placeholder="Ex.: Mensal / Trimestral / Anual"
+                  value={planosAtivos.some((p) => p.nome === plano) ? plano : plano ? '__OUTRO__' : ''}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    if (val === '__OUTRO__') {
+                      setPlano('');
+                      return;
+                    }
+                    const found = planosAtivos.find((p) => p.nome === val);
+                    setPlano(val);
+                    if (found && found.valor_padrao !== null) {
+                      setValorStr((found.valor_padrao / 100).toFixed(2).replace('.', ','));
+                    }
+                    if (found && !descricao.trim()) {
+                      setDescricao(`Venda plano ${found.nome}`);
+                    }
+                  }}
                   className="w-full px-3 py-2 text-sm rounded-lg border border-[#DFDCEB] dark:border-[#372866] bg-white dark:bg-[#140E2A]"
-                />
+                >
+                  <option value="">Selecione um plano...</option>
+                  {planosAtivos.map((p) => (
+                    <option key={p.id} value={p.nome}>
+                      {p.nome}
+                      {p.valor_padrao !== null ? ` — ${formatBRL(p.valor_padrao)}` : ''}
+                    </option>
+                  ))}
+                  <option value="__OUTRO__">Outro (digitar manualmente)</option>
+                </select>
+                {!planosAtivos.some((p) => p.nome === plano) && (
+                  <input
+                    type="text"
+                    required
+                    value={plano}
+                    onChange={(e) => setPlano(e.target.value)}
+                    placeholder="Digite o nome do plano"
+                    className="mt-2 w-full px-3 py-2 text-xs rounded-lg border border-[#DFDCEB] dark:border-[#372866] bg-white dark:bg-[#140E2A]"
+                  />
+                )}
               </div>
+            </div>
+          )}
+
+          {previsaoAposLancamento && resumo && (
+            <div className="p-3 rounded-lg bg-[#F7F5FC] dark:bg-[#140E2A] border border-[#E4E1F0] dark:border-[#372866] flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span className="text-slate-600 dark:text-slate-300">
+                <strong>Previsão inteligente:</strong> com este lançamento de{' '}
+                <span
+                  className={`font-mono font-semibold ${
+                    previsaoAposLancamento.delta < 0
+                      ? 'text-red-700 dark:text-red-400'
+                      : 'text-emerald-700 dark:text-emerald-400'
+                  }`}
+                >
+                  {previsaoAposLancamento.delta > 0
+                    ? `+${formatBRL(previsaoAposLancamento.delta)}`
+                    : formatBRL(previsaoAposLancamento.delta)}
+                </span>
+                , o saldo esperado passa de{' '}
+                <span className="font-mono">{formatBRL(resumo.saldo_esperado)}</span> para:
+              </span>
+              <span className="font-mono text-sm font-bold text-[#362569] dark:text-[#E4FE43]">
+                {formatBRL(previsaoAposLancamento.novoSaldo)}
+              </span>
             </div>
           )}
 
@@ -445,12 +564,13 @@ export function FinanceiroView({
                 <th className="text-left font-medium px-4 py-2.5">Descrição e detalhes</th>
                 <th className="text-left font-medium px-4 py-2.5">Responsável</th>
                 <th className="text-right font-medium px-4 py-2.5">Valor</th>
+                {isAdmin && <th className="text-right font-medium px-4 py-2.5">Admin</th>}
               </tr>
             </thead>
             <tbody className="divide-y divide-[#EEEBF6] dark:divide-[#281E4A]">
               {movsFiltradas.length === 0 ? (
                 <tr>
-                  <td colSpan={5} className="text-center py-8 text-slate-500 dark:text-slate-400">
+                  <td colSpan={isAdmin ? 6 : 5} className="text-center py-8 text-slate-500 dark:text-slate-400">
                     Nenhum lançamento encontrado para este filtro.
                   </td>
                 </tr>
@@ -491,6 +611,38 @@ export function FinanceiroView({
                           ? `+${formatBRL(m.valor)}`
                           : formatBRL(m.valor)}
                     </td>
+                    {isAdmin && (
+                      <td className="px-4 py-2.5 text-right whitespace-nowrap">
+                        {confirmDeleteMovId === m.id ? (
+                          <div className="inline-flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              disabled={deletingMovId === m.id}
+                              onClick={() => void handleAdminExcluirMov(m.id)}
+                              className="px-2 py-1 text-[11px] font-semibold rounded bg-red-700 hover:bg-red-800 text-white disabled:opacity-50 cursor-pointer"
+                            >
+                              {deletingMovId === m.id ? '...' : 'Confirmar'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteMovId(null)}
+                              className="px-2 py-1 text-[11px] font-medium rounded border border-[#DFDCEB] dark:border-[#372866] cursor-pointer"
+                            >
+                              Cancelar
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteMovId(m.id)}
+                            className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded border border-red-200 dark:border-red-900/60 text-red-700 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 cursor-pointer"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                            <span>Excluir</span>
+                          </button>
+                        )}
+                      </td>
+                    )}
                   </tr>
                 ))
               )}
