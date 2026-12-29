@@ -55,6 +55,15 @@ export function sanitizeTerminal(raw: unknown): string {
   return raw.trim().slice(0, 60) || 'WEB';
 }
 
+function isMissingPrimeiroAcessoCol(err: { code?: string; message?: string } | null | undefined): boolean {
+  if (!err) return false;
+  return (
+    err.code === '42703' ||
+    err.code === 'PGRST204' ||
+    /primeiro_acesso/i.test(err.message || '')
+  );
+}
+
 export type ResolveAuthResult =
   | { ok: true; auth: AuthContext }
   | { ok: false; status: number; error: string };
@@ -86,7 +95,7 @@ export async function resolveSupabaseAuth(
     .eq('auth_id', userData.user.id)
     .maybeSingle();
 
-  if (firstQuery.error?.code === '42703') {
+  if (isMissingPrimeiroAcessoCol(firstQuery.error)) {
     const fallbackQuery = await sb
       .from('usuarios')
       .select('id, funcionario_id, auth_id, login, perfil, ativo')
@@ -377,7 +386,7 @@ export function createApiApp(options?: {
         .from('usuarios')
         .update({ primeiro_acesso: false })
         .eq('id', usuario.id);
-      if (dbErr && dbErr.code !== '42703') {
+      if (dbErr && !isMissingPrimeiroAcessoCol(dbErr)) {
         console.error('[Primeiro Acesso] Falha ao atualizar coluna usuarios.primeiro_acesso:', dbErr.message);
       }
 
@@ -413,7 +422,7 @@ export function createApiApp(options?: {
         .from('usuarios')
         .update({ primeiro_acesso: false })
         .eq('id', usuario.id);
-      if (dbErr && dbErr.code !== '42703') {
+      if (dbErr && !isMissingPrimeiroAcessoCol(dbErr)) {
         console.error('[Reset Senha] Falha ao limpar usuarios.primeiro_acesso:', dbErr.message);
       }
 
@@ -476,7 +485,7 @@ export function createApiApp(options?: {
         primeiro_acesso?: boolean;
       }>;
       let usuariosErr = usrRes.error;
-      if (usuariosErr?.code === '42703') {
+      if (isMissingPrimeiroAcessoCol(usuariosErr)) {
         const fallbackUsr = await sb
           .from('usuarios')
           .select('id, funcionario_id, auth_id, login, perfil, ativo')
@@ -1248,7 +1257,7 @@ export function createApiApp(options?: {
         })
         .select('*')
         .single();
-      if (usrInsert.error?.code === '42703') {
+      if (isMissingPrimeiroAcessoCol(usrInsert.error)) {
         usrInsert = await sb
           .from('usuarios')
           .insert({
