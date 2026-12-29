@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppShell } from './components/AppShell';
 import { AuthScreen } from './components/AuthScreen';
+import { ResetPasswordScreen } from './components/ResetPasswordScreen';
 import { AdminView } from './components/views/AdminView';
 import { AuditoriaView } from './components/views/AuditoriaView';
 import { ChecklistView } from './components/views/ChecklistView';
@@ -17,6 +18,15 @@ import { formatDateBR } from './lib/format';
 import { supabase } from './lib/supabase';
 import type { AppStatePayload, UsuarioPublico, ViewRoute } from './types/domain';
 
+function isRecoveryUrl(): boolean {
+  if (typeof window === 'undefined') return false;
+  const { pathname, hash, search } = window.location;
+  if (pathname === '/redefinir-senha') return true;
+  if (hash.includes('type=recovery')) return true;
+  if (new URLSearchParams(search).get('type') === 'recovery') return true;
+  return false;
+}
+
 export default function App() {
   const [dark, setDark] = useState<boolean>(() => {
     try {
@@ -32,6 +42,10 @@ export default function App() {
     terminal: string;
   } | null>(null);
   const [checkingSession, setCheckingSession] = useState(true);
+  const [isRecoveryFlow, setIsRecoveryFlow] = useState<boolean>(isRecoveryUrl);
+  const [recoveryEmail, setRecoveryEmail] = useState<string | undefined>(undefined);
+  const isRecoveryRef = useRef<boolean>(isRecoveryFlow);
+  isRecoveryRef.current = isRecoveryFlow;
 
   const [state, setState] = useState<AppStatePayload | null>(null);
   const [route, setRoute] = useState<ViewRoute>('dashboard');
@@ -70,11 +84,15 @@ export default function App() {
       .then(async ({ data }) => {
         if (!mounted || !data.session) return;
         setAuthToken(data.session.access_token);
+        if (isRecoveryRef.current) {
+          setRecoveryEmail(data.session.user?.email || undefined);
+          return;
+        }
         try {
           const me = await apiRequest<{ usuario: UsuarioPublico; terminal: string }>(
             '/api/auth/me'
           );
-          if (mounted) {
+          if (mounted && !isRecoveryRef.current) {
             setSession({
               token: data.session.access_token,
               usuario: me.usuario,
@@ -90,6 +108,20 @@ export default function App() {
       });
 
     const { data: listener } = supabase.auth.onAuthStateChange((event, newSession) => {
+      if (event === 'PASSWORD_RECOVERY') {
+        isRecoveryRef.current = true;
+        setIsRecoveryFlow(true);
+        setRecoveryEmail(newSession?.user?.email || undefined);
+        setAuthToken(newSession?.access_token || null);
+        setCheckingSession(false);
+        return;
+      }
+      if (event === 'SIGNED_IN' && isRecoveryRef.current) {
+        setRecoveryEmail(newSession?.user?.email || undefined);
+        setAuthToken(newSession?.access_token || null);
+        setCheckingSession(false);
+        return;
+      }
       if (event === 'SIGNED_OUT' || !newSession) {
         setAuthToken(null);
         setSession(null);
@@ -253,6 +285,19 @@ export default function App() {
     setRoute('dashboard');
   }, []);
 
+  const finishRecoveryFlow = useCallback(async () => {
+    await supabase?.auth.signOut().catch(() => undefined);
+    setAuthToken(null);
+    setSession(null);
+    setState(null);
+    setRecoveryEmail(undefined);
+    isRecoveryRef.current = false;
+    setIsRecoveryFlow(false);
+    if (window.location.pathname === '/redefinir-senha' || window.location.hash || window.location.search) {
+      window.history.replaceState({}, '', '/');
+    }
+  }, []);
+
   const turnoAtivo = useMemo(() => {
     if (!state) return null;
     if (selectedTurnoId) {
@@ -281,12 +326,44 @@ export default function App() {
     );
   }
 
+  if (isRecoveryFlow) {
+    return (
+      <ResetPasswordScreen
+        mode="recovery"
+        userEmail={recoveryEmail}
+        dark={dark}
+        onToggleDark={() => setDark((d) => !d)}
+        onCompleted={() => void finishRecoveryFlow()}
+        onCancel={() => void finishRecoveryFlow()}
+      />
+    );
+  }
+
   if (!session) {
     return (
       <AuthScreen
         dark={dark}
         onToggleDark={() => setDark((d) => !d)}
         onAuthenticated={(payload) => setSession(payload)}
+      />
+    );
+  }
+
+  if (session.usuario.primeiro_acesso) {
+    return (
+      <ResetPasswordScreen
+        mode="first-login"
+        userName={session.usuario.funcionario_nome}
+        userEmail={session.usuario.email}
+        dark={dark}
+        onToggleDark={() => setDark((d) => !d)}
+        onCompleted={() => {
+          setSession((prev) =>
+            prev ? { ...prev, usuario: { ...prev.usuario, primeiro_acesso: false } } : prev
+          );
+          notify('Senha pessoal definida com sucesso!', 'ok');
+        }}
+        onCancel={() => void handleLogout()}
       />
     );
   }

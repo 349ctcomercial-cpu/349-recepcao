@@ -18,11 +18,14 @@ export interface UsuarioDb {
   login: string;
   perfil: Perfil;
   ativo: boolean;
+  primeiro_acesso?: boolean;
 }
 
 export interface AuthContext {
   usuario: UsuarioDb;
   funcionarioNome: string;
+  email?: string;
+  primeiroAcesso: boolean;
   terminal: string;
   token: string;
 }
@@ -74,18 +77,41 @@ export async function resolveSupabaseAuth(
     };
   }
 
-  const { data: usuario, error: uErr } = await sb
+  let usuario: UsuarioDb | null = null;
+  let uErr: { code?: string; message?: string } | null = null;
+
+  const firstQuery = await sb
     .from('usuarios')
-    .select('id, funcionario_id, auth_id, login, perfil, ativo')
+    .select('id, funcionario_id, auth_id, login, perfil, ativo, primeiro_acesso')
     .eq('auth_id', userData.user.id)
     .maybeSingle();
 
+  if (firstQuery.error?.code === '42703') {
+    const fallbackQuery = await sb
+      .from('usuarios')
+      .select('id, funcionario_id, auth_id, login, perfil, ativo')
+      .eq('auth_id', userData.user.id)
+      .maybeSingle();
+    usuario = fallbackQuery.data as UsuarioDb | null;
+    uErr = fallbackQuery.error;
+  } else {
+    usuario = firstQuery.data as UsuarioDb | null;
+    uErr = firstQuery.error;
+  }
+
   if (uErr) {
     console.error('[Auth] Consulta usuarios falhou:', uErr.code, uErr.message);
+    if (uErr.code === '42501') {
+      return {
+        ok: false,
+        status: 500,
+        error: `Permissão negada no PostgreSQL para service_role (${uErr.message}). Execute no SQL Editor do Supabase: GRANT USAGE ON SCHEMA public TO service_role; GRANT ALL PRIVILEGES ON ALL TABLES IN SCHEMA public TO service_role; GRANT ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public TO service_role;`,
+      };
+    }
     return {
       ok: false,
       status: 500,
-      error: `Erro ao consultar tabela usuarios no Supabase: ${uErr.message}. Confirme se SUPABASE_SERVICE_ROLE_KEY é a chave service_role/secret (e não a chave anon).`,
+      error: `Erro ao consultar tabela usuarios no Supabase: ${uErr.message}.`,
     };
   }
 
@@ -111,11 +137,16 @@ export async function resolveSupabaseAuth(
     .eq('id', usuario.funcionario_id)
     .maybeSingle();
 
+  const metaFirstLogin = Boolean(userData.user.user_metadata?.deve_trocar_senha);
+  const primeiroAcesso = Boolean(metaFirstLogin || usuario.primeiro_acesso);
+
   return {
     ok: true,
     auth: {
-      usuario: usuario as UsuarioDb,
+      usuario,
       funcionarioNome: func?.nome || usuario.login,
+      email: userData.user.email || undefined,
+      primeiroAcesso,
       terminal: sanitizeTerminal(terminalHeader),
       token,
     },
@@ -301,18 +332,100 @@ export function createApiApp(options?: {
   });
 
   app.get('/api/auth/me', requireAuth, (req: AuthRequest, res) => {
-    const { usuario, funcionarioNome, terminal } = req.auth!;
+    const { usuario, funcionarioNome, email, primeiroAcesso, terminal } = req.auth!;
     res.json({
       usuario: {
         id: usuario.id,
         funcionario_id: usuario.funcionario_id,
         funcionario_nome: funcionarioNome,
         login: usuario.login,
+        email,
         perfil: usuario.perfil,
         ativo: usuario.ativo,
+        primeiro_acesso: primeiroAcesso,
       },
       terminal,
     });
+  });
+
+  app.post('/api/auth/concluir-primeiro-acesso', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const schema = z.object({
+        nova_senha: z.string().min(6, 'A nova senha deve ter no mínimo 6 caracteres.').max(128),
+      });
+      const data = schema.parse(req.body);
+      const { usuario, terminal } = req.auth!;
+      const sb = getSupabaseAdmin();
+
+      const { data: currentAuth } = await sb.auth.admin.getUserById(usuario.auth_id);
+      const existingMeta = (currentAuth?.user?.user_metadata || {}) as Record<string, unknown>;
+
+      const { error: upAuthErr } = await sb.auth.admin.updateUserById(usuario.auth_id, {
+        password: data.nova_senha,
+        user_metadata: { ...existingMeta, deve_trocar_senha: false },
+      });
+      if (upAuthErr) {
+        throw new Error(`BAD_REQUEST: ${upAuthErr.message || 'Erro ao atualizar senha no Auth.'}`);
+      }
+
+      const { error: dbErr } = await sb
+        .from('usuarios')
+        .update({ primeiro_acesso: false })
+        .eq('id', usuario.id);
+      if (dbErr && dbErr.code !== '42703') {
+        console.error('[Primeiro Acesso] Falha ao atualizar coluna usuarios.primeiro_acesso:', dbErr.message);
+      }
+
+      await appendAudit({
+        tabela: 'usuarios',
+        operacao: 'PRIMEIRO_ACESSO_SENHA',
+        anterior: { id: usuario.id, primeiro_acesso: true },
+        novo: { id: usuario.id, primeiro_acesso: false },
+        usuario_id: usuario.id,
+        usuario_login: usuario.login,
+        terminal,
+      });
+
+      res.json({ ok: true });
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  app.post('/api/auth/limpar-primeiro-acesso', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const { usuario, terminal } = req.auth!;
+      const sb = getSupabaseAdmin();
+
+      const { data: currentAuth } = await sb.auth.admin.getUserById(usuario.auth_id);
+      const existingMeta = (currentAuth?.user?.user_metadata || {}) as Record<string, unknown>;
+
+      await sb.auth.admin.updateUserById(usuario.auth_id, {
+        user_metadata: { ...existingMeta, deve_trocar_senha: false },
+      });
+
+      const { error: dbErr } = await sb
+        .from('usuarios')
+        .update({ primeiro_acesso: false })
+        .eq('id', usuario.id);
+      if (dbErr && dbErr.code !== '42703') {
+        console.error('[Reset Senha] Falha ao limpar usuarios.primeiro_acesso:', dbErr.message);
+      }
+
+      await appendAudit({
+        tabela: 'usuarios',
+        operacao: 'SENHA_REDEFINIDA',
+        anterior: null,
+        novo: { id: usuario.id, primeiro_acesso: false },
+        usuario_id: usuario.id,
+        usuario_login: usuario.login,
+        terminal,
+      });
+
+      res.json({ ok: true });
+    } catch (err) {
+      handleError(res, err);
+    }
   });
 
   app.get('/api/state', requireAuth, async (req: AuthRequest, res) => {
@@ -334,7 +447,7 @@ export function createApiApp(options?: {
         cfgSysRes,
       ] = await Promise.all([
         sb.from('funcionarios').select('id, nome, ativo').order('id'),
-        sb.from('usuarios').select('id, funcionario_id, login, perfil, ativo').order('id'),
+        sb.from('usuarios').select('id, funcionario_id, auth_id, login, perfil, ativo, primeiro_acesso').order('id'),
         sb.from('configuracoes_turnos').select('id, nome, entrada, saida').order('id'),
         sb.from('turnos').select('*').order('id', { ascending: false }).limit(200),
         sb.from('itens_checklist').select('id, nome, ordem, ativo').order('ordem'),
@@ -348,9 +461,28 @@ export function createApiApp(options?: {
         sb.from('configuracoes_sistema').select('chave, valor'),
       ]);
 
+      let usuariosRows = (usrRes.data || []) as Array<{
+        id: number;
+        funcionario_id: number;
+        auth_id: string;
+        login: string;
+        perfil: Perfil;
+        ativo: boolean;
+        primeiro_acesso?: boolean;
+      }>;
+      let usuariosErr = usrRes.error;
+      if (usuariosErr?.code === '42703') {
+        const fallbackUsr = await sb
+          .from('usuarios')
+          .select('id, funcionario_id, auth_id, login, perfil, ativo')
+          .order('id');
+        usuariosRows = (fallbackUsr.data || []) as typeof usuariosRows;
+        usuariosErr = fallbackUsr.error;
+      }
+
       const firstErr =
         funcRes.error ||
-        usrRes.error ||
+        usuariosErr ||
         cfgTurnosRes.error ||
         turnosRes.error ||
         itensRes.error ||
@@ -392,18 +524,38 @@ export function createApiApp(options?: {
         configSistema[row.chave] = row.valor;
       }
 
+      const authMetaById = new Map<string, { email?: string; deveTrocarSenha: boolean }>();
+      if (req.auth!.usuario.perfil === 'ADMINISTRADOR') {
+        try {
+          const { data: listed } = await sb.auth.admin.listUsers({ perPage: 200 });
+          for (const au of listed?.users || []) {
+            authMetaById.set(au.id, {
+              email: au.email || undefined,
+              deveTrocarSenha: Boolean(au.user_metadata?.deve_trocar_senha),
+            });
+          }
+        } catch {
+          // Best-effort enrichment for admin panel
+        }
+      }
+
       res.json({
         estabelecimento:
           configSistema.estabelecimento || 'Livro Digital de Passagem de Serviço',
         funcionarios: funcRes.data || [],
-        usuarios: (usrRes.data || []).map((u) => ({
-          id: u.id,
-          funcionario_id: u.funcionario_id,
-          funcionario_nome: funcMap.get(u.funcionario_id) || u.login,
-          login: u.login,
-          perfil: u.perfil,
-          ativo: u.ativo,
-        })),
+        usuarios: usuariosRows.map((u) => {
+          const meta = authMetaById.get(u.auth_id);
+          return {
+            id: u.id,
+            funcionario_id: u.funcionario_id,
+            funcionario_nome: funcMap.get(u.funcionario_id) || u.login,
+            login: u.login,
+            email: meta?.email,
+            perfil: u.perfil,
+            ativo: u.ativo,
+            primeiro_acesso: Boolean(u.primeiro_acesso || meta?.deveTrocarSenha),
+          };
+        }),
         configuracoes_turnos: (cfgTurnosRes.data || []).map((c) => ({
           ...c,
           entrada: String(c.entrada).slice(0, 5),
@@ -1049,6 +1201,7 @@ export function createApiApp(options?: {
         email,
         password: data.senha,
         email_confirm: true,
+        user_metadata: { deve_trocar_senha: true },
       });
       if (authErr || !createdAuth?.user) {
         throw new Error(`BAD_REQUEST: ${authErr?.message || 'Erro ao criar conta no Supabase Auth.'}`);
@@ -1061,7 +1214,7 @@ export function createApiApp(options?: {
         .single();
       if (fErr) throw mapPgError(fErr, 'Erro ao criar funcionário');
 
-      const { data: usr, error: uErr } = await sb
+      let usrInsert = await sb
         .from('usuarios')
         .insert({
           funcionario_id: func.id,
@@ -1069,23 +1222,109 @@ export function createApiApp(options?: {
           login: data.login,
           perfil: data.perfil,
           ativo: true,
+          primeiro_acesso: true,
         })
         .select('*')
         .single();
-      if (uErr) throw mapPgError(uErr, 'Erro ao vincular usuário');
+      if (usrInsert.error?.code === '42703') {
+        usrInsert = await sb
+          .from('usuarios')
+          .insert({
+            funcionario_id: func.id,
+            auth_id: createdAuth.user.id,
+            login: data.login,
+            perfil: data.perfil,
+            ativo: true,
+          })
+          .select('*')
+          .single();
+      }
+      if (usrInsert.error || !usrInsert.data) {
+        throw mapPgError(usrInsert.error || {}, 'Erro ao vincular usuário');
+      }
+      const usr = usrInsert.data;
 
       await appendAudit({
         tabela: 'usuarios',
         operacao: 'INSERT',
         anterior: null,
-        novo: { id: usr.id, login: usr.login, perfil: usr.perfil, email },
+        novo: { id: usr.id, login: usr.login, perfil: usr.perfil, email, primeiro_acesso: true },
         usuario_id: req.auth!.usuario.id,
         usuario_login: req.auth!.usuario.login,
         terminal: req.auth!.terminal,
       });
 
       await broadcastSync('admin:usuarios');
-      res.status(201).json({ ...usr, funcionario_nome: func.nome });
+      res.status(201).json({ ...usr, funcionario_nome: func.nome, email, primeiro_acesso: true });
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  app.post('/api/admin/usuarios/:id/enviar-reset', requireAuth, requireRole('ADMINISTRADOR'), async (req: AuthRequest, res) => {
+    try {
+      const id = Number(req.params.id);
+      if (!Number.isInteger(id) || id <= 0) {
+        throw new Error('BAD_REQUEST: ID de usuário inválido.');
+      }
+      const schema = z.object({
+        redirect_to: z.string().url().optional(),
+      });
+      const data = schema.parse(req.body || {});
+      const sb = getSupabaseAdmin();
+
+      const { data: usr, error: uErr } = await sb
+        .from('usuarios')
+        .select('id, auth_id, login, ativo')
+        .eq('id', id)
+        .maybeSingle();
+      if (uErr || !usr) {
+        throw new Error('NOT_FOUND: Usuário não encontrado.');
+      }
+
+      const { data: authUser, error: aErr } = await sb.auth.admin.getUserById(usr.auth_id);
+      if (aErr || !authUser?.user?.email) {
+        throw new Error('BAD_REQUEST: Não foi possível localizar o e-mail desta conta no Supabase Auth.');
+      }
+      const email = authUser.user.email.trim();
+      if (email.endsWith('.local')) {
+        throw new Error('BAD_REQUEST: Este usuário usa um e-mail interno (.local) que não recebe mensagens.');
+      }
+
+      let redirectTo = data.redirect_to;
+      if (!redirectTo) {
+        const origin = req.headers.origin || process.env.APP_URL || '';
+        if (origin) {
+          redirectTo = `${String(origin).replace(/\/+$/, '')}/redefinir-senha`;
+        }
+      }
+      if (redirectTo) {
+        const parsed = new URL(redirectTo);
+        if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+          throw new Error('BAD_REQUEST: URL de redirecionamento inválida.');
+        }
+        redirectTo = parsed.toString();
+      }
+
+      const { error: resetErr } = await sb.auth.resetPasswordForEmail(
+        email,
+        redirectTo ? { redirectTo } : undefined
+      );
+      if (resetErr) {
+        throw new Error(`BAD_REQUEST: ${resetErr.message || 'Erro ao enviar e-mail de redefinição.'}`);
+      }
+
+      await appendAudit({
+        tabela: 'usuarios',
+        operacao: 'ENVIAR_RESET_SENHA',
+        anterior: null,
+        novo: { id: usr.id, login: usr.login, email },
+        usuario_id: req.auth!.usuario.id,
+        usuario_login: req.auth!.usuario.login,
+        terminal: req.auth!.terminal,
+      });
+
+      res.json({ ok: true, email });
     } catch (err) {
       handleError(res, err);
     }

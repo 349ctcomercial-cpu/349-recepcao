@@ -1,4 +1,4 @@
-import { Database, Download, Plus, RefreshCw, ShieldCheck } from 'lucide-react';
+import { Database, Download, Mail, Plus, RefreshCw, ShieldCheck } from 'lucide-react';
 import React, { useState } from 'react';
 import { apiRequest, downloadAuthorizedFile } from '../../lib/api';
 import { formatDateTimeBR, labelPerfil } from '../../lib/format';
@@ -13,9 +13,11 @@ interface AdminViewProps {
 export function AdminView({ state, onRefresh, onNotify }: AdminViewProps) {
   const [nome, setNome] = useState('');
   const [login, setLogin] = useState('');
+  const [email, setEmail] = useState('');
   const [senha, setSenha] = useState('');
   const [perfil, setPerfil] = useState<Perfil>('FUNCIONARIO');
   const [busyUser, setBusyUser] = useState(false);
+  const [sendingResetId, setSendingResetId] = useState<number | null>(null);
 
   const [novoTurnoNome, setNovoTurnoNome] = useState('');
   const [novoTurnoEntrada, setNovoTurnoEntrada] = useState('06:00');
@@ -37,19 +39,39 @@ export function AdminView({ state, onRefresh, onNotify }: AdminViewProps) {
         body: {
           nome: nome.trim(),
           login: login.trim().toLowerCase(),
+          email: email.trim() || undefined,
           senha,
           perfil,
         },
       });
       setNome('');
       setLogin('');
+      setEmail('');
       setSenha('');
       await onRefresh();
-      onNotify('Usuário criado no Supabase Auth.', 'ok');
+      onNotify('Usuário criado. No primeiro acesso ele será orientado a definir sua própria senha.', 'ok');
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Erro ao criar usuário.', 'err');
     } finally {
       setBusyUser(false);
+    }
+  }
+
+  async function handleSendReset(id: number) {
+    setSendingResetId(id);
+    try {
+      const res = await apiRequest<{ ok: boolean; email: string }>(
+        `/api/admin/usuarios/${id}/enviar-reset`,
+        {
+          method: 'POST',
+          body: { redirect_to: `${window.location.origin}/redefinir-senha` },
+        }
+      );
+      onNotify(`Link de redefinição enviado para ${res.email}.`, 'ok');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Erro ao enviar link de senha.', 'err');
+    } finally {
+      setSendingResetId(null);
     }
   }
 
@@ -170,12 +192,12 @@ export function AdminView({ state, onRefresh, onNotify }: AdminViewProps) {
             Usuários e controle de acesso
           </h2>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-            Perfis: Administrador, Gerência e Funcionário. Desativar um usuário revoga suas sessões
-            ativas imediatamente.
+            Perfis: Administrador, Gerência e Funcionário. Ao cadastrar com e-mail real, você pode
+            enviar links de redefinição de senha; no primeiro acesso o usuário define sua senha pessoal.
           </p>
         </div>
 
-        <form onSubmit={handleAddUser} className="grid grid-cols-1 md:grid-cols-5 gap-3">
+        <form onSubmit={handleAddUser} className="grid grid-cols-1 md:grid-cols-6 gap-3">
           <input
             type="text"
             required
@@ -190,6 +212,13 @@ export function AdminView({ state, onRefresh, onNotify }: AdminViewProps) {
             placeholder="Login (ex.: maria)"
             value={login}
             onChange={(e) => setLogin(e.target.value)}
+            className="px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+          />
+          <input
+            type="email"
+            placeholder="E-mail (para reset)"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
             className="px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
           />
           <input
@@ -225,40 +254,64 @@ export function AdminView({ state, onRefresh, onNotify }: AdminViewProps) {
             <thead className="text-slate-500 dark:text-slate-400">
               <tr>
                 <th className="text-left font-medium py-2 pr-4">Funcionário</th>
-                <th className="text-left font-medium py-2 pr-4">Login</th>
+                <th className="text-left font-medium py-2 pr-4">Login / E-mail</th>
                 <th className="text-left font-medium py-2 pr-4">Perfil</th>
                 <th className="text-left font-medium py-2 pr-4">Status</th>
-                <th className="text-right font-medium py-2">Ação</th>
+                <th className="text-right font-medium py-2">Ações</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-              {state.usuarios.map((u) => (
-                <tr key={u.id}>
-                  <td className="py-2.5 pr-4 font-medium">{u.funcionario_nome}</td>
-                  <td className="py-2.5 pr-4 font-mono text-slate-500">{u.login}</td>
-                  <td className="py-2.5 pr-4">{labelPerfil(u.perfil)}</td>
-                  <td className="py-2.5 pr-4">
-                    <span
-                      className={
-                        u.ativo
-                          ? 'text-emerald-700 dark:text-emerald-400 font-medium'
-                          : 'text-slate-400'
-                      }
-                    >
-                      {u.ativo ? 'Ativo' : 'Inativo'}
-                    </span>
-                  </td>
-                  <td className="py-2.5 text-right">
-                    <button
-                      type="button"
-                      onClick={() => void toggleAtivo(u.id, u.ativo)}
-                      className="text-xs font-medium text-blue-700 dark:text-blue-400 hover:underline cursor-pointer"
-                    >
-                      {u.ativo ? 'Desativar' : 'Reativar'}
-                    </button>
-                  </td>
-                </tr>
-              ))}
+              {state.usuarios.map((u) => {
+                const hasRealEmail = Boolean(u.email && !u.email.endsWith('.local'));
+                return (
+                  <tr key={u.id}>
+                    <td className="py-2.5 pr-4 font-medium">{u.funcionario_nome}</td>
+                    <td className="py-2.5 pr-4">
+                      <div className="font-mono text-slate-700 dark:text-slate-200">{u.login}</div>
+                      {u.email && (
+                        <div className="text-[11px] text-slate-500 dark:text-slate-400">{u.email}</div>
+                      )}
+                    </td>
+                    <td className="py-2.5 pr-4">{labelPerfil(u.perfil)}</td>
+                    <td className="py-2.5 pr-4">
+                      <span
+                        className={
+                          u.ativo
+                            ? 'text-emerald-700 dark:text-emerald-400 font-medium'
+                            : 'text-slate-400'
+                        }
+                      >
+                        {u.ativo ? 'Ativo' : 'Inativo'}
+                      </span>
+                      {u.primeiro_acesso && u.ativo && (
+                        <div className="text-[11px] text-amber-700 dark:text-amber-400 font-medium mt-0.5">
+                          1º acesso pendente
+                        </div>
+                      )}
+                    </td>
+                    <td className="py-2.5 text-right whitespace-nowrap space-x-3">
+                      {hasRealEmail && (
+                        <button
+                          type="button"
+                          disabled={sendingResetId === u.id}
+                          onClick={() => void handleSendReset(u.id)}
+                          className="inline-flex items-center gap-1 text-xs font-medium text-slate-700 dark:text-slate-300 hover:text-blue-700 dark:hover:text-blue-400 hover:underline disabled:opacity-50 cursor-pointer"
+                        >
+                          <Mail className="w-3.5 h-3.5" />
+                          <span>{sendingResetId === u.id ? 'Enviando...' : 'Enviar link de senha'}</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => void toggleAtivo(u.id, u.ativo)}
+                        className="text-xs font-medium text-blue-700 dark:text-blue-400 hover:underline cursor-pointer"
+                      >
+                        {u.ativo ? 'Desativar' : 'Reativar'}
+                      </button>
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>

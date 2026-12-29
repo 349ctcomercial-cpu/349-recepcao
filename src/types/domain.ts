@@ -30,8 +30,10 @@ export interface UsuarioPublico {
   funcionario_id: number;
   funcionario_nome: string;
   login: string;
+  email?: string;
   perfil: Perfil;
   ativo: boolean;
+  primeiro_acesso?: boolean;
 }
 
 export interface ConfiguracaoTurno {

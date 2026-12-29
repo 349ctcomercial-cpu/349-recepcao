@@ -7,7 +7,8 @@ CREATE TYPE status_passagem AS ENUM ('AGUARDANDO','RECEBIDA','RECEBIDA_COM_RESSA
 
 CREATE TABLE funcionarios(id serial PRIMARY KEY, nome text NOT NULL, ativo boolean NOT NULL DEFAULT true);
 CREATE TABLE usuarios(id serial PRIMARY KEY, funcionario_id int NOT NULL REFERENCES funcionarios,
-  auth_id uuid NOT NULL UNIQUE REFERENCES auth.users, login text NOT NULL UNIQUE, perfil perfil NOT NULL, ativo boolean NOT NULL DEFAULT true);
+  auth_id uuid NOT NULL UNIQUE REFERENCES auth.users, login text NOT NULL UNIQUE, perfil perfil NOT NULL,
+  ativo boolean NOT NULL DEFAULT true, primeiro_acesso boolean NOT NULL DEFAULT false);
 CREATE TABLE configuracoes_turnos(id serial PRIMARY KEY, nome text NOT NULL, entrada time NOT NULL, saida time NOT NULL);
 INSERT INTO configuracoes_turnos(nome,entrada,saida) VALUES
   ('1º turno','04:50','12:00'),
@@ -105,6 +106,13 @@ ALTER TABLE pendencias ENABLE ROW LEVEL SECURITY;
 ALTER TABLE auditoria ENABLE ROW LEVEL SECURITY;
 ALTER TABLE backups ENABLE ROW LEVEL SECURITY;
 ALTER TABLE configuracoes_sistema ENABLE ROW LEVEL SECURITY;
+
+-- Permissões explícitas para o backend (service_role / sb_secret_...)
+GRANT USAGE ON SCHEMA public TO service_role;
+GRANT ALL PRIVILEGES ON ALL TABLES IN SCHEMA public TO service_role;
+GRANT ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public TO service_role;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO service_role;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON SEQUENCES TO service_role;
 
 -- Bucket privado no Supabase Storage para anexos de ocorrências (opcional via painel)
 INSERT INTO storage.buckets (id, name, public)

@@ -1,4 +1,4 @@
-import { BookOpenCheck, Database, Lock, Monitor, Moon, ShieldCheck, Sun } from 'lucide-react';
+import { ArrowLeft, BookOpenCheck, CheckCircle2, Database, Lock, Mail, Monitor, Moon, ShieldCheck, Sun } from 'lucide-react';
 import React, { useEffect, useState } from 'react';
 import { apiRequest, setAuthToken, setCurrentTerminal } from '../lib/api';
 import { getSavedTerminal, saveTerminal } from '../lib/drafts';
@@ -12,10 +12,13 @@ interface AuthScreenProps {
 }
 
 export function AuthScreen({ dark, onToggleDark, onAuthenticated }: AuthScreenProps) {
+  const [mode, setMode] = useState<'login' | 'forgot'>('login');
   const [serverReady, setServerReady] = useState<boolean | null>(null);
   const [terminal, setTerminal] = useState(getSavedTerminal);
   const [email, setEmail] = useState('');
   const [senha, setSenha] = useState('');
+  const [resetEmail, setResetEmail] = useState('');
+  const [resetSent, setResetSent] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -71,6 +74,35 @@ export function AuthScreen({ dark, onToggleDark, onAuthenticated }: AuthScreenPr
           ? err.message
           : 'Usuário autenticado, mas não vinculado ou inativo na tabela usuarios.'
       );
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handleResetRequest(e: React.FormEvent) {
+    e.preventDefault();
+    setError(null);
+    if (!supabase) {
+      setError('Configure VITE_SUPABASE_URL e VITE_SUPABASE_ANON_KEY no ambiente.');
+      return;
+    }
+    const targetEmail = resetEmail.trim();
+    if (!targetEmail) {
+      setError('Informe o e-mail cadastrado.');
+      return;
+    }
+    setSubmitting(true);
+    try {
+      const redirectTo = `${window.location.origin}/redefinir-senha`;
+      const { error: resetErr } = await supabase.auth.resetPasswordForEmail(targetEmail, {
+        redirectTo,
+      });
+      if (resetErr) {
+        throw new Error(resetErr.message || 'Não foi possível enviar o link de redefinição.');
+      }
+      setResetSent(true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Erro ao solicitar redefinição de senha.');
     } finally {
       setSubmitting(false);
     }
@@ -142,15 +174,25 @@ export function AuthScreen({ dark, onToggleDark, onAuthenticated }: AuthScreenPr
           <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl p-8">
             <div className="mb-6">
               <div className="text-xs font-medium text-blue-700 dark:text-blue-400 mb-1">
-                {configured ? 'Supabase Auth' : 'Conexão pendente'}
+                {configured
+                  ? mode === 'forgot'
+                    ? 'Recuperação de acesso'
+                    : 'Supabase Auth'
+                  : 'Conexão pendente'}
               </div>
               <h2 className="text-xl font-semibold tracking-tight text-slate-900 dark:text-white">
-                {configured ? 'Entrar no Livro Digital' : 'Configure as variáveis do Supabase'}
+                {!configured
+                  ? 'Configure as variáveis do Supabase'
+                  : mode === 'forgot'
+                    ? 'Recuperar senha'
+                    : 'Entrar no Livro Digital'}
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-1.5">
-                {configured
-                  ? 'Acesse com o e-mail e senha cadastrados no Supabase Auth.'
-                  : 'Defina as variáveis de ambiente na hospedagem e execute a migração SQL antes de iniciar o uso.'}
+                {!configured
+                  ? 'Defina as variáveis de ambiente na hospedagem e execute a migração SQL antes de iniciar o uso.'
+                  : mode === 'forgot'
+                    ? 'Informe o e-mail cadastrado para receber um link seguro de redefinição de senha.'
+                    : 'Acesse com o e-mail e senha cadastrados no Supabase Auth.'}
               </p>
             </div>
 
@@ -178,6 +220,77 @@ export function AuthScreen({ dark, onToggleDark, onAuthenticated }: AuthScreenPr
                   <div>3. Execute <code className="font-mono">supabase/seed_first_admin.sql</code> com seu e-mail.</div>
                 </div>
               </div>
+            ) : mode === 'forgot' ? (
+              <div className="space-y-4">
+                {error && (
+                  <div className="p-3 rounded-lg border border-red-200 dark:border-red-900/60 bg-red-50 dark:bg-red-950/40 text-xs text-red-700 dark:text-red-300">
+                    {error}
+                  </div>
+                )}
+
+                {resetSent ? (
+                  <div className="space-y-4">
+                    <div className="p-4 rounded-lg border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50 dark:bg-emerald-950/40 text-xs text-emerald-800 dark:text-emerald-200 flex items-start gap-2.5 leading-relaxed">
+                      <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+                      <span>
+                        Se o e-mail <strong className="font-semibold">{resetEmail.trim()}</strong> estiver
+                        cadastrado, enviamos um link de redefinição de senha. Verifique sua caixa de
+                        entrada e também o spam.
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMode('login');
+                        setResetSent(false);
+                        setError(null);
+                      }}
+                      className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-lg bg-[#0F172A] hover:bg-slate-800 dark:bg-blue-600 dark:hover:bg-blue-500 text-white text-sm font-semibold transition-colors cursor-pointer"
+                    >
+                      <ArrowLeft className="w-4 h-4" />
+                      <span>Voltar para o login</span>
+                    </button>
+                  </div>
+                ) : (
+                  <form onSubmit={handleResetRequest} className="space-y-4">
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                        E-mail cadastrado
+                      </label>
+                      <input
+                        type="email"
+                        required
+                        autoComplete="email"
+                        value={resetEmail}
+                        onChange={(e) => setResetEmail(e.target.value)}
+                        placeholder="voce@empresa.com"
+                        className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-600/30 focus:border-blue-600"
+                      />
+                    </div>
+
+                    <button
+                      type="submit"
+                      disabled={submitting}
+                      className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-lg bg-[#0F172A] hover:bg-slate-800 dark:bg-blue-600 dark:hover:bg-blue-500 text-white text-sm font-semibold transition-colors disabled:opacity-60 cursor-pointer"
+                    >
+                      <Mail className="w-4 h-4" />
+                      <span>{submitting ? 'Enviando link...' : 'Enviar link de redefinição'}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMode('login');
+                        setError(null);
+                      }}
+                      className="w-full inline-flex items-center justify-center gap-1.5 py-2 text-xs font-medium text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white cursor-pointer"
+                    >
+                      <ArrowLeft className="w-3.5 h-3.5" />
+                      <span>Voltar ao login</span>
+                    </button>
+                  </form>
+                )}
+              </div>
             ) : (
               <>
                 {error && (
@@ -203,9 +316,23 @@ export function AuthScreen({ dark, onToggleDark, onAuthenticated }: AuthScreenPr
                   </div>
 
                   <div>
-                    <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-                      Senha
-                    </label>
+                    <div className="flex items-center justify-between mb-1.5">
+                      <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                        Senha
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setResetEmail(email);
+                          setResetSent(false);
+                          setError(null);
+                          setMode('forgot');
+                        }}
+                        className="text-xs font-medium text-blue-700 dark:text-blue-400 hover:underline cursor-pointer"
+                      >
+                        Esqueci minha senha
+                      </button>
+                    </div>
                     <input
                       type="password"
                       required
