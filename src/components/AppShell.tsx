@@ -1,6 +1,7 @@
 import {
   AlertTriangle,
   ArrowLeftRight,
+  Bell,
   ClipboardCheck,
   Clock,
   FileBarChart2,
@@ -17,9 +18,9 @@ import {
   WifiOff,
   X,
 } from 'lucide-react';
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { labelPerfil } from '../lib/format';
-import type { UsuarioPublico, ViewRoute } from '../types/domain';
+import type { NotificacaoUrgente, UsuarioPublico, ViewRoute } from '../types/domain';
 
 interface AppShellProps {
   estabelecimento: string;
@@ -34,6 +35,8 @@ interface AppShellProps {
   onLogout: () => void;
   openPendingCount: number;
   activeShiftLabel: string | null;
+  notificacoes?: NotificacaoUrgente[];
+  onSelectNotificacao?: (n: NotificacaoUrgente) => void;
   children: React.ReactNode;
 }
 
@@ -91,9 +94,27 @@ export function AppShell({
   onLogout,
   openPendingCount,
   activeShiftLabel,
+  notificacoes = [],
+  onSelectNotificacao,
   children,
 }: AppShellProps) {
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [notifOpen, setNotifOpen] = useState(false);
+  const notifRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!notifOpen) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (notifRef.current && !notifRef.current.contains(e.target as Node)) {
+        setNotifOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    return () => document.removeEventListener('mousedown', handleOutside);
+  }, [notifOpen]);
+
+  const isAdmin = usuario.perfil === 'ADMINISTRADOR';
+  const criticasCount = notificacoes.filter((n) => n.severidade === 'CRITICA').length;
 
   const visibleNav = NAV_ITEMS.filter(
     (item) => !item.roles || item.roles.includes(usuario.perfil)
@@ -256,6 +277,95 @@ export function AppShell({
               )}
               <span>{isConnected ? 'Sincronizado' : 'Sem conexão'}</span>
             </div>
+
+            {isAdmin && (
+              <div className="relative" ref={notifRef}>
+                <button
+                  type="button"
+                  onClick={() => setNotifOpen((v) => !v)}
+                  className="relative p-2 rounded-lg border border-[#DFDCEB] dark:border-[#372866] bg-white dark:bg-[#140E2A] text-[#362569] dark:text-[#E4FE43] hover:bg-[#F2EFFB] dark:hover:bg-[#261B4B] transition-colors cursor-pointer"
+                  aria-label="Notificações urgentes"
+                  title="Alertas e notificações urgentes (Admin)"
+                >
+                  <Bell className="w-4 h-4" />
+                  {notificacoes.length > 0 && (
+                    <span
+                      className={`absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-bold flex items-center justify-center text-white ${
+                        criticasCount > 0 ? 'bg-red-600' : 'bg-amber-600'
+                      }`}
+                    >
+                      {notificacoes.length > 99 ? '99+' : notificacoes.length}
+                    </span>
+                  )}
+                </button>
+
+                {notifOpen && (
+                  <div className="absolute right-0 mt-2 w-[340px] max-w-[90vw] bg-white dark:bg-[#1B1336] border border-[#E4E1F0] dark:border-[#2F2357] rounded-xl shadow-xl overflow-hidden z-40">
+                    <div className="px-4 py-3 border-b border-[#E4E1F0] dark:border-[#2F2357] flex items-center justify-between">
+                      <div>
+                        <div className="text-xs font-bold text-slate-900 dark:text-white">
+                          Alertas urgentes ({notificacoes.length})
+                        </div>
+                        <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                          Clique em um item para abrir direto
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setNotifOpen(false)}
+                        className="p-1 rounded hover:bg-[#F2EFFB] dark:hover:bg-[#261B4B] text-slate-400 cursor-pointer"
+                        aria-label="Fechar notificações"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                    <div className="max-h-96 overflow-y-auto divide-y divide-[#EEEBF6] dark:divide-[#281E4A]">
+                      {notificacoes.length === 0 ? (
+                        <div className="p-6 text-center text-xs text-slate-500 dark:text-slate-400">
+                          Nenhum alerta urgente no momento. Tudo em ordem!
+                        </div>
+                      ) : (
+                        notificacoes.map((n) => (
+                          <button
+                            key={n.id}
+                            type="button"
+                            onClick={() => {
+                              setNotifOpen(false);
+                              onSelectNotificacao?.(n);
+                            }}
+                            className="w-full text-left px-4 py-3 hover:bg-[#F7F5FC] dark:hover:bg-[#241A47] transition-colors cursor-pointer space-y-1"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span
+                                className={`text-[10px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded ${
+                                  n.severidade === 'CRITICA'
+                                    ? 'bg-red-100 text-red-700 dark:bg-red-950/70 dark:text-red-300'
+                                    : n.severidade === 'ALTA'
+                                      ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/70 dark:text-amber-300'
+                                      : 'bg-[#EFEAFA] text-[#362569] dark:bg-[#2F2357] dark:text-[#E4FE43]'
+                                }`}
+                              >
+                                {n.severidade === 'CRITICA'
+                                  ? 'Crítico'
+                                  : n.severidade === 'ALTA'
+                                    ? 'Urgente'
+                                    : 'Atenção'}
+                              </span>
+                            </div>
+                            <div className="text-xs font-semibold text-slate-900 dark:text-white leading-snug">
+                              {n.titulo}
+                            </div>
+                            <div className="text-[11px] text-slate-600 dark:text-slate-300 leading-snug">
+                              {n.resumo}
+                            </div>
+                          </button>
+                        ))
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
 
             <button
               type="button"

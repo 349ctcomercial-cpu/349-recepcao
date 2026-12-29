@@ -4,6 +4,7 @@ import { apiRequest } from '../../lib/api';
 import { formatDateTimeBR, labelStatusItem } from '../../lib/format';
 import type {
   AppStatePayload,
+  FocusTarget,
   MomentoChecklist,
   StatusItem,
   Turno,
@@ -18,6 +19,7 @@ interface ChecklistViewProps {
   onRefresh: () => Promise<void>;
   onNotify: (msg: string, type?: 'ok' | 'err') => void;
   onNavigate?: (route: ViewRoute) => void;
+  focusTarget?: FocusTarget | null;
 }
 
 const STATUS_OPTIONS: Array<{ value: StatusItem; label: string }> = [
@@ -34,6 +36,7 @@ export function ChecklistView({
   onRefresh,
   onNotify,
   onNavigate,
+  focusTarget,
 }: ChecklistViewProps) {
   const [momento, setMomento] = useState<MomentoChecklist>('ABERTURA');
   const [draft, setDraft] = useState<Record<number, { status: StatusItem; descricao: string }>>({});
@@ -41,8 +44,24 @@ export function ChecklistView({
   const [formError, setFormError] = useState<string | null>(null);
   const [confirmDeleteRegId, setConfirmDeleteRegId] = useState<number | null>(null);
   const [deletingRegId, setDeletingRegId] = useState<number | null>(null);
+  const [highlightedItemId, setHighlightedItemId] = useState<number | null>(null);
 
   const isAdmin = usuario.perfil === 'ADMINISTRADOR';
+
+  useEffect(() => {
+    if (focusTarget?.tipo === 'checklist') {
+      setHighlightedItemId(focusTarget.id);
+      const timer = window.setTimeout(() => {
+        const el = document.getElementById(`checklist-item-${focusTarget.id}`);
+        el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }, 120);
+      const clearTimer = window.setTimeout(() => setHighlightedItemId(null), 5000);
+      return () => {
+        window.clearTimeout(timer);
+        window.clearTimeout(clearTimer);
+      };
+    }
+  }, [focusTarget?.nonce, focusTarget?.tipo, focusTarget?.id]);
 
   const itensAtivos = useMemo(
     () => state.itens_checklist.filter((i) => i.ativo).sort((a, b) => a.ordem - b.ordem),
@@ -290,8 +309,17 @@ export function ChecklistView({
                 )
               : null;
 
+            const isHighlighted = highlightedItemId === item.id;
             return (
-              <div key={item.id} className="py-4 space-y-2.5">
+              <div
+                key={item.id}
+                id={`checklist-item-${item.id}`}
+                className={`py-4 px-2 rounded-lg space-y-2.5 transition-colors ${
+                  isHighlighted
+                    ? 'bg-amber-50 dark:bg-amber-900/30 ring-2 ring-inset ring-amber-500'
+                    : ''
+                }`}
+              >
                 <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
                   <div className="min-w-0">
                     <div className="flex items-center gap-2 text-sm font-medium text-slate-900 dark:text-white">

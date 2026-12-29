@@ -14,9 +14,15 @@ import { RelatoriosView } from './components/views/RelatoriosView';
 import { TurnoView } from './components/views/TurnoView';
 import { apiRequest, getAuthToken, setAuthToken, setCurrentTerminal } from './lib/api';
 import { getSavedTerminal } from './lib/drafts';
-import { formatDateBR } from './lib/format';
+import { formatBRL, formatDateBR } from './lib/format';
 import { supabase } from './lib/supabase';
-import type { AppStatePayload, UsuarioPublico, ViewRoute } from './types/domain';
+import type {
+  AppStatePayload,
+  FocusTarget,
+  NotificacaoUrgente,
+  UsuarioPublico,
+  ViewRoute,
+} from './types/domain';
 
 function isRecoveryUrl(): boolean {
   if (typeof window === 'undefined') return false;
@@ -49,6 +55,7 @@ export default function App() {
 
   const [state, setState] = useState<AppStatePayload | null>(null);
   const [route, setRoute] = useState<ViewRoute>('dashboard');
+  const [focusTarget, setFocusTarget] = useState<FocusTarget | null>(null);
   const [selectedTurnoId, setSelectedTurnoId] = useState<number | null>(null);
   const [wsConnected, setWsConnected] = useState(false);
   const [realtimeConnected, setRealtimeConnected] = useState(false);
@@ -318,6 +325,172 @@ export default function App() {
     return state.ocorrencias.filter((o) => o.situacao !== 'RESOLVIDA').length;
   }, [state]);
 
+  const handleOpenFocus = useCallback((target: Omit<FocusTarget, 'nonce'>) => {
+    setRoute(target.route);
+    setFocusTarget({ ...target, nonce: Date.now() });
+  }, []);
+
+  const notificacoesUrgentes = useMemo<NotificacaoUrgente[]>(() => {
+    if (!state || !session || session.usuario.perfil !== 'ADMINISTRADOR') return [];
+    const list: NotificacaoUrgente[] = [];
+    const getNome = (uid: number) =>
+      state.usuarios.find((u) => u.id === uid)?.funcionario_nome || `#${uid}`;
+    const hasPass = (turnoId: number) =>
+      state.passagens_servico.some((p) => p.turno_id === turnoId);
+
+    // 1. CRITICA: Ocorrências críticas em aberto
+    for (const o of state.ocorrencias) {
+      if (o.gravidade === 'CRITICA' && o.situacao !== 'RESOLVIDA') {
+        list.push({
+          id: `oc-crit-${o.id}`,
+          severidade: 'CRITICA',
+          titulo: `Ocorrência crítica: ${o.titulo}`,
+          resumo: `${o.categoria} · Turno #${o.turno_id} (ainda em aberto)`,
+          route: 'ocorrencias',
+          targetTipo: 'ocorrencia',
+          targetId: o.id,
+        });
+      }
+    }
+
+    // 2. CRITICA: Turnos encerrados com divergência de caixa
+    for (const t of state.turnos) {
+      if (t.status === 'ENCERRADO' && (t.diferenca ?? 0) !== 0) {
+        const emPass = hasPass(t.id);
+        list.push({
+          id: `turno-div-${t.id}`,
+          severidade: 'CRITICA',
+          titulo: `Divergência de caixa no Turno #${t.id}`,
+          resumo: `Diferença de ${formatBRL(t.diferenca ?? 0)} em ${formatDateBR(t.data_operacao)}`,
+          route: emPass ? 'passagem' : 'turno',
+          targetTipo: emPass ? 'passagem' : 'turno',
+          targetId: t.id,
+        });
+      }
+    }
+
+    // 3. CRITICA: Objeções de participantes em fechamentos
+    for (const [tIdStr, parts] of Object.entries(state.turnos_participantes || {})) {
+      const tId = Number(tIdStr);
+      const t = state.turnos.find((x) => x.id === tId);
+      if (!t) continue;
+      for (const pt of parts) {
+        if (pt.objecao) {
+          const emPass = hasPass(tId);
+          list.push({
+            id: `part-obj-${tId}-${pt.usuario_id}`,
+            severidade: 'CRITICA',
+            titulo: `Objeção no fechamento do Turno #${tId}`,
+            resumo: `${getNome(pt.usuario_id)}: “${pt.objecao.slice(0, 90)}${pt.objecao.length > 90 ? '...' : ''}”`,
+            route: emPass ? 'passagem' : 'turno',
+            targetTipo: emPass ? 'passagem' : 'turno',
+            targetId: tId,
+          });
+        }
+      }
+    }
+
+    // 4. ALTA: Ocorrências de alta gravidade em aberto
+    for (const o of state.ocorrencias) {
+      if (o.gravidade === 'ALTA' && o.situacao !== 'RESOLVIDA') {
+        list.push({
+          id: `oc-alta-${o.id}`,
+          severidade: 'ALTA',
+          titulo: `Ocorrência urgente: ${o.titulo}`,
+          resumo: `${o.categoria} · Turno #${o.turno_id} (aguardando solução)`,
+          route: 'ocorrencias',
+          targetTipo: 'ocorrencia',
+          targetId: o.id,
+        });
+      }
+    }
+
+    // 5. ALTA: Passagens recebidas com ressalvas
+    for (const p of state.passagens_servico) {
+      if (p.status === 'RECEBIDA_COM_RESSALVAS') {
+        list.push({
+          id: `pass-ress-${p.id}`,
+          severidade: 'ALTA',
+          titulo: `Passagem do Turno #${p.turno_id} com ressalvas`,
+          resumo: p.ressalvas ? p.ressalvas.slice(0, 100) : 'Conferir observações registradas.',
+          route: 'passagem',
+          targetTipo: 'passagem',
+          targetId: p.turno_id,
+        });
+      }
+    }
+
+    // 6. ALTA: Participantes que ainda não confirmaram turno fechado
+    for (const [tIdStr, parts] of Object.entries(state.turnos_participantes || {})) {
+      const tId = Number(tIdStr);
+      const t = state.turnos.find((x) => x.id === tId);
+      if (!t || t.status !== 'ENCERRADO') continue;
+      const pendentes = parts.filter((pt) => !pt.confirmado_em);
+      if (pendentes.length > 0) {
+        const emPass = hasPass(tId);
+        list.push({
+          id: `part-pend-${tId}`,
+          severidade: 'ALTA',
+          titulo: `Fechamento sem confirmação no Turno #${tId}`,
+          resumo: `Falta confirmar: ${pendentes.map((pt) => getNome(pt.usuario_id)).join(', ')}`,
+          route: emPass ? 'passagem' : 'turno',
+          targetTipo: emPass ? 'passagem' : 'turno',
+          targetId: tId,
+        });
+      }
+    }
+
+    // 7. ATENCAO: Turnos com diferença na abertura
+    for (const t of state.turnos) {
+      if (t.observacoes?.includes('[Abertura com diferença]')) {
+        list.push({
+          id: `turno-ab-div-${t.id}`,
+          severidade: 'ATENCAO',
+          titulo: `Abertura com valor diferente (Turno #${t.id})`,
+          resumo: `${formatDateBR(t.data_operacao)} · Recebido ${formatBRL(t.valor_inicial)}`,
+          route: 'turno',
+          targetTipo: 'turno',
+          targetId: t.id,
+        });
+      }
+    }
+
+    // 8. ATENCAO: Itens recorrentes no checklist (>= 2 dos últimos 5 turnos)
+    const recentTurnos = state.turnos.slice(0, 5).map((t) => t.id);
+    const recCounts = new Map<number, number>();
+    for (const tId of recentTurnos) {
+      const itens = new Set(
+        state.registros_checklist
+          .filter((r) => r.turno_id === tId && r.status === 'COM_NOVIDADE')
+          .map((r) => r.item_id)
+      );
+      for (const itemId of itens) {
+        recCounts.set(itemId, (recCounts.get(itemId) || 0) + 1);
+      }
+    }
+    for (const [itemId, count] of recCounts.entries()) {
+      if (count >= 2) {
+        const nomeItem = state.itens_checklist.find((i) => i.id === itemId)?.nome || `#${itemId}`;
+        list.push({
+          id: `chk-rec-${itemId}`,
+          severidade: 'ATENCAO',
+          titulo: `Item recorrente: ${nomeItem}`,
+          resumo: `Com novidade em ${count} dos últimos ${recentTurnos.length} turnos`,
+          route: 'checklist',
+          targetTipo: 'checklist',
+          targetId: itemId,
+        });
+      }
+    }
+
+    const rank: Record<NotificacaoUrgente['severidade'], number> = {
+      CRITICA: 0,
+      ALTA: 1,
+      ATENCAO: 2,
+    };
+    return list.sort((a, b) => rank[a.severidade] - rank[b.severidade]);
+  }, [state, session]);
+
   if (checkingSession) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-[#F6F5FA] dark:bg-[#120C26] text-sm text-[#4E3596] dark:text-[#E4FE43] font-medium">
@@ -382,6 +555,10 @@ export default function App() {
       onLogout={() => void handleLogout()}
       openPendingCount={openPendingCount}
       activeShiftLabel={activeShiftLabel}
+      notificacoes={notificacoesUrgentes}
+      onSelectNotificacao={(n) =>
+        handleOpenFocus({ route: n.route, tipo: n.targetTipo, id: n.targetId })
+      }
     >
       {!state ? (
         <div className="py-16 text-center text-sm text-slate-500 dark:text-slate-400">
@@ -401,6 +578,8 @@ export default function App() {
               onRefresh={refreshState}
               onNotify={notify}
               onNavigate={setRoute}
+              focusTarget={focusTarget}
+              onOpenFocus={handleOpenFocus}
             />
           )}
           {route === 'checklist' && (
@@ -411,6 +590,7 @@ export default function App() {
               onRefresh={refreshState}
               onNotify={notify}
               onNavigate={setRoute}
+              focusTarget={focusTarget}
             />
           )}
           {route === 'financeiro' && (
@@ -431,6 +611,7 @@ export default function App() {
               onRefresh={refreshState}
               onNotify={notify}
               onNavigate={setRoute}
+              focusTarget={focusTarget}
             />
           )}
           {route === 'passagem' && (
@@ -440,6 +621,7 @@ export default function App() {
               onRefresh={refreshState}
               onNotify={notify}
               onNavigate={setRoute}
+              focusTarget={focusTarget}
             />
           )}
           {route === 'historico' && <HistoricoView state={state} />}

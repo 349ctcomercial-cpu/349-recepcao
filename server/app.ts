@@ -601,6 +601,25 @@ export function createApiApp(options?: {
         return defaults;
       };
 
+      const parseParticipantesConfig = (raw?: string) => {
+        if (!raw) return {} as Record<string, Array<{
+          usuario_id: number;
+          confirmado_em: string | null;
+          objecao: string | null;
+          adicionado_por: number;
+          adicionado_em: string;
+        }>>;
+        try {
+          const parsed = JSON.parse(raw);
+          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+            return parsed;
+          }
+        } catch {
+          // ignore malformed JSON
+        }
+        return {};
+      };
+
       res.json({
         estabelecimento:
           configSistema.estabelecimento || 'Livro Digital de Passagem de Serviço',
@@ -658,12 +677,51 @@ export function createApiApp(options?: {
         backups,
         configuracoes_sistema: configSistema,
         planos: parsePlanosConfig(configSistema.planos_academia),
+        turnos_participantes: parseParticipantesConfig(configSistema.turnos_participantes),
         terminais_conectados: getTerminals(),
       });
     } catch (err) {
       handleError(res, err);
     }
   });
+
+  type ParticipanteTurnoRecord = {
+    usuario_id: number;
+    confirmado_em: string | null;
+    objecao: string | null;
+    adicionado_por: number;
+    adicionado_em: string;
+  };
+
+  async function loadParticipantesMap(
+    sb: ReturnType<typeof getSupabaseAdmin>
+  ): Promise<Record<string, ParticipanteTurnoRecord[]>> {
+    const { data: row } = await sb
+      .from('configuracoes_sistema')
+      .select('valor')
+      .eq('chave', 'turnos_participantes')
+      .maybeSingle();
+    if (!row?.valor) return {};
+    try {
+      const parsed = JSON.parse(row.valor);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        return parsed as Record<string, ParticipanteTurnoRecord[]>;
+      }
+    } catch {
+      // ignore malformed JSON
+    }
+    return {};
+  }
+
+  async function saveParticipantesMap(
+    sb: ReturnType<typeof getSupabaseAdmin>,
+    map: Record<string, ParticipanteTurnoRecord[]>
+  ) {
+    const { error } = await sb
+      .from('configuracoes_sistema')
+      .upsert({ chave: 'turnos_participantes', valor: JSON.stringify(map) });
+    if (error) throw mapPgError(error, 'Erro ao salvar participantes do turno');
+  }
 
   app.post('/api/turnos/abrir', requireAuth, async (req: AuthRequest, res) => {
     try {
@@ -673,6 +731,7 @@ export function createApiApp(options?: {
         valor_inicial: z.number().int().min(0),
         entregue_por: z.number().int().positive().nullable().optional(),
         observacoes: z.string().max(1500).nullable().optional(),
+        participantes_ids: z.array(z.number().int().positive()).max(15).optional(),
       });
       const data = schema.parse(req.body);
       const { usuario, terminal } = req.auth!;
@@ -709,6 +768,28 @@ export function createApiApp(options?: {
         .single();
 
       if (error) throw mapPgError(error, 'Já existe um turno aberto para esta data e período');
+
+      const extras = Array.from(new Set((data.participantes_ids || []).filter((id) => id !== usuario.id)));
+      if (extras.length > 0) {
+        const { data: validUsers } = await sb
+          .from('usuarios')
+          .select('id')
+          .in('id', extras)
+          .eq('ativo', true);
+        const validIds = (validUsers || []).map((u) => Number(u.id));
+        if (validIds.length > 0) {
+          const map = await loadParticipantesMap(sb);
+          const nowIso = new Date().toISOString();
+          map[String(inserted.id)] = validIds.map((uid) => ({
+            usuario_id: uid,
+            confirmado_em: null,
+            objecao: null,
+            adicionado_por: usuario.id,
+            adicionado_em: nowIso,
+          }));
+          await saveParticipantesMap(sb, map);
+        }
+      }
 
       await appendAudit({
         tabela: 'turnos',
@@ -823,6 +904,194 @@ export function createApiApp(options?: {
 
       await broadcastSync('turno:encerrado', { turno_id: turnoId });
       res.json(atual);
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  app.post('/api/turnos/:id/participantes', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const turnoId = Number(req.params.id);
+      if (!Number.isInteger(turnoId) || turnoId <= 0) {
+        throw new Error('BAD_REQUEST: ID de turno inválido.');
+      }
+      const schema = z.object({
+        usuario_id: z.number().int().positive(),
+      });
+      const data = schema.parse(req.body);
+      const { usuario, terminal } = req.auth!;
+      const sb = getSupabaseAdmin();
+
+      const { data: turno, error: tErr } = await sb
+        .from('turnos')
+        .select('id, usuario_id, status')
+        .eq('id', turnoId)
+        .maybeSingle();
+      if (tErr || !turno) throw new Error('NOT_FOUND: Turno não encontrado.');
+
+      const isPriv = usuario.perfil === 'ADMINISTRADOR' || usuario.perfil === 'GERENCIA';
+      if (turno.usuario_id !== usuario.id && !isPriv) {
+        throw new Error('FORBIDDEN: Apenas quem abriu o turno, gerência ou administrador pode adicionar participantes.');
+      }
+      if (turno.status === 'ENCERRADO' && usuario.perfil !== 'ADMINISTRADOR') {
+        throw new Error('CONFLICT: Não é possível adicionar participantes depois que o turno foi encerrado.');
+      }
+      if (data.usuario_id === turno.usuario_id) {
+        throw new Error('BAD_REQUEST: O responsável que abriu o turno já faz parte da equipe.');
+      }
+
+      const { data: targetUser } = await sb
+        .from('usuarios')
+        .select('id, login, ativo')
+        .eq('id', data.usuario_id)
+        .maybeSingle();
+      if (!targetUser || !targetUser.ativo) {
+        throw new Error('BAD_REQUEST: Usuário selecionado não existe ou está inativo.');
+      }
+
+      const map = await loadParticipantesMap(sb);
+      const key = String(turnoId);
+      const list = map[key] || [];
+      if (list.some((p) => p.usuario_id === data.usuario_id)) {
+        throw new Error('CONFLICT: Este usuário já está adicionado neste turno.');
+      }
+
+      const entry: ParticipanteTurnoRecord = {
+        usuario_id: data.usuario_id,
+        confirmado_em: null,
+        objecao: null,
+        adicionado_por: usuario.id,
+        adicionado_em: new Date().toISOString(),
+      };
+      map[key] = [...list, entry];
+      await saveParticipantesMap(sb, map);
+
+      await appendAudit({
+        tabela: 'turnos',
+        operacao: 'ADICIONAR_PARTICIPANTE_TURNO',
+        anterior: null,
+        novo: { turno_id: turnoId, participante_id: data.usuario_id, participante_login: targetUser.login },
+        usuario_id: usuario.id,
+        usuario_login: usuario.login,
+        terminal,
+      });
+
+      await broadcastSync('turno:participantes', { turno_id: turnoId });
+      res.status(201).json(entry);
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  app.delete('/api/turnos/:id/participantes/:usuarioId', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const turnoId = Number(req.params.id);
+      const targetUsuarioId = Number(req.params.usuarioId);
+      if (!Number.isInteger(turnoId) || turnoId <= 0 || !Number.isInteger(targetUsuarioId) || targetUsuarioId <= 0) {
+        throw new Error('BAD_REQUEST: Identificadores inválidos.');
+      }
+      const { usuario, terminal } = req.auth!;
+      const sb = getSupabaseAdmin();
+
+      const { data: turno, error: tErr } = await sb
+        .from('turnos')
+        .select('id, usuario_id, status')
+        .eq('id', turnoId)
+        .maybeSingle();
+      if (tErr || !turno) throw new Error('NOT_FOUND: Turno não encontrado.');
+
+      const isPriv = usuario.perfil === 'ADMINISTRADOR' || usuario.perfil === 'GERENCIA';
+      if (turno.usuario_id !== usuario.id && !isPriv) {
+        throw new Error('FORBIDDEN: Apenas quem abriu o turno, gerência ou administrador pode remover participantes.');
+      }
+      if (turno.status === 'ENCERRADO' && usuario.perfil !== 'ADMINISTRADOR') {
+        throw new Error('CONFLICT: Turno encerrado não permite remover participantes.');
+      }
+
+      const map = await loadParticipantesMap(sb);
+      const key = String(turnoId);
+      const list = map[key] || [];
+      const removed = list.find((p) => p.usuario_id === targetUsuarioId);
+      if (!removed) throw new Error('NOT_FOUND: Participante não encontrado neste turno.');
+
+      const nextList = list.filter((p) => p.usuario_id !== targetUsuarioId);
+      if (nextList.length > 0) map[key] = nextList;
+      else delete map[key];
+      await saveParticipantesMap(sb, map);
+
+      await appendAudit({
+        tabela: 'turnos',
+        operacao: 'REMOVER_PARTICIPANTE_TURNO',
+        anterior: { turno_id: turnoId, ...removed },
+        novo: null,
+        usuario_id: usuario.id,
+        usuario_login: usuario.login,
+        terminal,
+      });
+
+      await broadcastSync('turno:participantes', { turno_id: turnoId });
+      res.json({ ok: true });
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  app.post('/api/turnos/:id/confirmar-participacao', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const turnoId = Number(req.params.id);
+      if (!Number.isInteger(turnoId) || turnoId <= 0) {
+        throw new Error('BAD_REQUEST: ID de turno inválido.');
+      }
+      const schema = z.object({
+        objecao: z.string().max(1500).nullable().optional(),
+      });
+      const data = schema.parse(req.body || {});
+      const { usuario, terminal } = req.auth!;
+      const sb = getSupabaseAdmin();
+
+      const { data: turno, error: tErr } = await sb
+        .from('turnos')
+        .select('id, status')
+        .eq('id', turnoId)
+        .maybeSingle();
+      if (tErr || !turno) throw new Error('NOT_FOUND: Turno não encontrado.');
+      if (turno.status !== 'ENCERRADO') {
+        throw new Error('CONFLICT: A confirmação de participação só pode ser feita após o fechamento do turno.');
+      }
+
+      const map = await loadParticipantesMap(sb);
+      const key = String(turnoId);
+      const list = map[key] || [];
+      const idx = list.findIndex((p) => p.usuario_id === usuario.id);
+      if (idx === -1) {
+        throw new Error('FORBIDDEN: Você não está listado como participante adicional deste turno.');
+      }
+      if (list[idx].confirmado_em) {
+        throw new Error('CONFLICT: Você já confirmou o fechamento deste turno.');
+      }
+
+      const updatedEntry: ParticipanteTurnoRecord = {
+        ...list[idx],
+        confirmado_em: new Date().toISOString(),
+        objecao: data.objecao?.trim() || null,
+      };
+      const nextList = [...list];
+      nextList[idx] = updatedEntry;
+      map[key] = nextList;
+      await saveParticipantesMap(sb, map);
+
+      await appendAudit({
+        tabela: 'turnos',
+        operacao: 'CONFIRMAR_PARTICIPACAO_TURNO',
+        anterior: { turno_id: turnoId, usuario_id: usuario.id, confirmado_em: null },
+        novo: { turno_id: turnoId, ...updatedEntry },
+        usuario_id: usuario.id,
+        usuario_login: usuario.login,
+        terminal,
+      });
+
+      await broadcastSync('turno:participacao-confirmada', { turno_id: turnoId });
+      res.json(updatedEntry);
     } catch (err) {
       handleError(res, err);
     }
@@ -1735,6 +2004,16 @@ export function createApiApp(options?: {
 
       if (attachmentPaths.length > 0) {
         await sb.storage.from(STORAGE_BUCKET).remove(attachmentPaths).catch(() => undefined);
+      }
+
+      try {
+        const partMap = await loadParticipantesMap(sb);
+        if (partMap[String(id)]) {
+          delete partMap[String(id)];
+          await saveParticipantesMap(sb, partMap);
+        }
+      } catch {
+        // best-effort cleanup
       }
 
       await appendAudit({

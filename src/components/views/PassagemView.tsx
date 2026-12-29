@@ -1,5 +1,5 @@
-import { AlertCircle, ArrowRight, CheckCircle2, Lock, Trash2, UserCheck } from 'lucide-react';
-import { useState } from 'react';
+import { AlertCircle, ArrowRight, CheckCircle2, Lock, Trash2, UserCheck, Users } from 'lucide-react';
+import { useEffect, useState } from 'react';
 import { apiRequest } from '../../lib/api';
 import {
   formatBRL,
@@ -10,6 +10,7 @@ import {
 } from '../../lib/format';
 import type {
   AppStatePayload,
+  FocusTarget,
   PassagemServico,
   UsuarioPublico,
   ViewRoute,
@@ -21,6 +22,7 @@ interface PassagemViewProps {
   onRefresh: () => Promise<void>;
   onNotify: (msg: string, type?: 'ok' | 'err') => void;
   onNavigate?: (route: ViewRoute) => void;
+  focusTarget?: FocusTarget | null;
 }
 
 export function PassagemView({
@@ -29,16 +31,35 @@ export function PassagemView({
   onRefresh,
   onNotify,
   onNavigate,
+  focusTarget,
 }: PassagemViewProps) {
   const [ressalvasByTurno, setRessalvasByTurno] = useState<Record<number, string>>({});
+  const [objecaoByTurno, setObjecaoByTurno] = useState<Record<number, string>>({});
+  const [busyParticipacaoTurno, setBusyParticipacaoTurno] = useState<number | null>(null);
   const [busyTurno, setBusyTurno] = useState<number | null>(null);
   const [errorByTurno, setErrorByTurno] = useState<Record<number, string>>({});
+  const [highlightedTurnoId, setHighlightedTurnoId] = useState<number | null>(null);
   const [confirmDeletePassId, setConfirmDeletePassId] = useState<number | null>(null);
   const [deletingPassId, setDeletingPassId] = useState<number | null>(null);
   const [confirmDeletePendId, setConfirmDeletePendId] = useState<number | null>(null);
   const [deletingPendId, setDeletingPendId] = useState<number | null>(null);
 
   const isAdmin = usuario.perfil === 'ADMINISTRADOR';
+
+  useEffect(() => {
+    if (focusTarget?.tipo === 'passagem') {
+      setHighlightedTurnoId(focusTarget.id);
+      const timer = window.setTimeout(() => {
+        const el = document.getElementById(`passagem-turno-${focusTarget.id}`);
+        el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }, 120);
+      const clearTimer = window.setTimeout(() => setHighlightedTurnoId(null), 5000);
+      return () => {
+        window.clearTimeout(timer);
+        window.clearTimeout(clearTimer);
+      };
+    }
+  }, [focusTarget?.nonce, focusTarget?.tipo, focusTarget?.id]);
 
   const getUserName = (id: number | null | undefined) => {
     if (!id) return '—';
@@ -131,9 +152,57 @@ export function PassagemView({
     }
   }
 
+  async function confirmarParticipacao(turnoId: number, comObjecao: boolean) {
+    const objecao = (objecaoByTurno[turnoId] || '').trim();
+    if (comObjecao && !objecao) {
+      const msg = 'Descreva sua objeção antes de enviar.';
+      setErrorByTurno((prev) => ({ ...prev, [turnoId]: msg }));
+      onNotify(msg, 'err');
+      return;
+    }
+    setBusyParticipacaoTurno(turnoId);
+    setErrorByTurno((prev) => {
+      const next = { ...prev };
+      delete next[turnoId];
+      return next;
+    });
+    try {
+      await apiRequest(`/api/turnos/${turnoId}/confirmar-participacao`, {
+        method: 'POST',
+        body: { objecao: comObjecao ? objecao : null },
+      });
+      setObjecaoByTurno((prev) => {
+        const next = { ...prev };
+        delete next[turnoId];
+        return next;
+      });
+      await onRefresh();
+      onNotify(
+        comObjecao
+          ? `Confirmação com objeção registrada no turno #${turnoId}. O administrador será notificado.`
+          : `Você confirmou o fechamento do turno #${turnoId}!`,
+        'ok'
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Erro ao confirmar participação.';
+      setErrorByTurno((prev) => ({ ...prev, [turnoId]: msg }));
+      onNotify(msg, 'err');
+    } finally {
+      setBusyParticipacaoTurno(null);
+    }
+  }
+
   const pendenciasAbertas = state.pendencias.filter((p) => !p.resolvida_em);
   const aguardandoCount = state.passagens_servico.filter((p) => p.status === 'AGUARDANDO').length;
   const confirmadasCount = state.passagens_servico.filter((p) => p.status !== 'AGUARDANDO').length;
+  const pendentesEquipeCount = Object.entries(state.turnos_participantes || {}).reduce(
+    (acc, [tId, list]) => {
+      const t = state.turnos.find((x) => x.id === Number(tId));
+      if (!t || t.status !== 'ENCERRADO') return acc;
+      return acc + list.filter((pt) => !pt.confirmado_em).length;
+    },
+    0
+  );
 
   return (
     <div className="space-y-6">
@@ -160,11 +229,23 @@ export function PassagemView({
           )}
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
           <div className="p-3.5 rounded-lg bg-[#F7F5FC] dark:bg-[#140E2A] border border-[#E4E1F0] dark:border-[#2F2357]">
             <div className="text-slate-500 dark:text-slate-400">Aguardando confirmação</div>
             <div className="text-xl font-mono font-semibold text-amber-700 dark:text-amber-400 mt-0.5">
               {aguardandoCount}
+            </div>
+          </div>
+          <div className="p-3.5 rounded-lg bg-[#F7F5FC] dark:bg-[#140E2A] border border-[#E4E1F0] dark:border-[#2F2357]">
+            <div className="text-slate-500 dark:text-slate-400">Equipe sem confirmar</div>
+            <div
+              className={`text-xl font-mono font-semibold mt-0.5 ${
+                pendentesEquipeCount > 0
+                  ? 'text-red-700 dark:text-red-400'
+                  : 'text-emerald-700 dark:text-emerald-400'
+              }`}
+            >
+              {pendentesEquipeCount}
             </div>
           </div>
           <div className="p-3.5 rounded-lg bg-[#F7F5FC] dark:bg-[#140E2A] border border-[#E4E1F0] dark:border-[#2F2357]">
@@ -275,14 +356,22 @@ export function PassagemView({
             const isOwner = p.entregue_por === usuario.id;
             const locked = p.status !== 'AGUARDANDO';
             const cardError = errorByTurno[p.turno_id];
+            const participantes = state.turnos_participantes?.[String(p.turno_id)] || [];
+            const pendentesPart = participantes.filter((pt) => !pt.confirmado_em);
+            const comObjecao = participantes.filter((pt) => Boolean(pt.objecao));
+            const meuRegistroPart = participantes.find((pt) => pt.usuario_id === usuario.id);
+            const isHighlighted = highlightedTurnoId === p.turno_id;
 
             return (
               <div
                 key={p.id}
-                className={`rounded-xl p-6 space-y-4 border-2 transition-colors ${
-                  temDivergencia
-                    ? 'bg-red-50/40 dark:bg-red-950/20 border-red-400 dark:border-red-700'
-                    : 'bg-white dark:bg-[#1B1336] border-[#E4E1F0] dark:border-[#2F2357]'
+                id={`passagem-turno-${p.turno_id}`}
+                className={`rounded-xl p-6 space-y-4 border-2 transition-all ${
+                  isHighlighted
+                    ? 'ring-4 ring-amber-400/70 dark:ring-[#E4FE43]/60 border-amber-500 dark:border-[#E4FE43] bg-amber-50/30 dark:bg-[#241A47]'
+                    : temDivergencia || comObjecao.length > 0
+                      ? 'bg-red-50/40 dark:bg-red-950/20 border-red-400 dark:border-red-700'
+                      : 'bg-white dark:bg-[#1B1336] border-[#E4E1F0] dark:border-[#2F2357]'
                 }`}
               >
                 {temDivergencia && turno && (
@@ -455,6 +544,109 @@ export function PassagemView({
                         • <strong>{o.titulo}</strong> ({o.categoria}): {o.descricao}
                       </div>
                     ))}
+                  </div>
+                )}
+
+                {participantes.length > 0 && (
+                  <div
+                    className={`p-4 rounded-lg border-l-4 text-xs space-y-2.5 ${
+                      comObjecao.length > 0
+                        ? 'bg-red-50 dark:bg-red-950/40 border-red-600'
+                        : pendentesPart.length > 0
+                          ? 'bg-amber-50 dark:bg-amber-950/35 border-amber-500'
+                          : 'bg-emerald-50 dark:bg-emerald-950/30 border-emerald-500'
+                    }`}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5 font-bold text-slate-900 dark:text-white">
+                        <Users className="w-4 h-4 shrink-0" />
+                        <span>Confirmação da equipe do turno</span>
+                      </div>
+                      <span className="font-mono text-[11px] font-semibold">
+                        {participantes.length - pendentesPart.length}/{participantes.length} confirmaram
+                      </span>
+                    </div>
+
+                    {pendentesPart.length > 0 && (
+                      <div className="text-amber-900 dark:text-amber-200 font-semibold">
+                        Fechamento ainda não confirmado por:{' '}
+                        {pendentesPart.map((pt) => getUserName(pt.usuario_id)).join(', ')}.
+                      </div>
+                    )}
+
+                    <div className="space-y-1.5">
+                      {participantes.map((pt) => (
+                        <div
+                          key={pt.usuario_id}
+                          className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 text-[11px] text-slate-700 dark:text-slate-200"
+                        >
+                          <div>
+                            <strong>{getUserName(pt.usuario_id)}</strong>:{' '}
+                            {!pt.confirmado_em ? (
+                              <span className="text-amber-800 dark:text-amber-300 font-medium">
+                                Aguardando análise e confirmação
+                              </span>
+                            ) : pt.objecao ? (
+                              <span className="text-red-700 dark:text-red-300 font-semibold">
+                                Confirmou com objeção — “{pt.objecao}”
+                              </span>
+                            ) : (
+                              <span className="text-emerald-700 dark:text-emerald-400 font-medium">
+                                Confirmou o fechamento (de acordo)
+                              </span>
+                            )}
+                          </div>
+                          {pt.confirmado_em && (
+                            <span className="font-mono text-slate-500 dark:text-slate-400">
+                              {formatDateTimeBR(pt.confirmado_em)}
+                            </span>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+
+                    {meuRegistroPart && !meuRegistroPart.confirmado_em && turno?.status === 'ENCERRADO' && (
+                      <div className="mt-3 pt-3 border-t border-amber-300/60 dark:border-amber-800/60 space-y-2.5">
+                        <div className="font-semibold text-slate-900 dark:text-white">
+                          Sua confirmação de participação neste turno
+                        </div>
+                        <textarea
+                          rows={2}
+                          value={objecaoByTurno[p.turno_id] || ''}
+                          onChange={(e) =>
+                            setObjecaoByTurno((prev) => ({
+                              ...prev,
+                              [p.turno_id]: e.target.value,
+                            }))
+                          }
+                          placeholder="Se não concordar com algum valor ou anotação do fechamento, escreva sua objeção aqui (opcional)..."
+                          className="w-full px-3 py-2 text-xs rounded-lg border border-[#DFDCEB] dark:border-[#372866] bg-white dark:bg-[#140E2A]"
+                        />
+                        <div className="flex flex-wrap gap-2">
+                          <button
+                            type="button"
+                            disabled={busyParticipacaoTurno === p.turno_id}
+                            onClick={() => void confirmarParticipacao(p.turno_id, false)}
+                            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white disabled:opacity-50 cursor-pointer"
+                          >
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                            <span>
+                              {busyParticipacaoTurno === p.turno_id
+                                ? 'Salvando...'
+                                : 'Confirmar fechamento (estou de acordo)'}
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busyParticipacaoTurno === p.turno_id}
+                            onClick={() => void confirmarParticipacao(p.turno_id, true)}
+                            className="px-3.5 py-2 text-xs font-semibold rounded-lg border border-red-400 dark:border-red-700 text-red-700 dark:text-red-300 hover:bg-red-100 dark:hover:bg-red-950/50 disabled:opacity-50 cursor-pointer"
+                          >
+                            Confirmar com objeção
+                          </button>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 )}
 

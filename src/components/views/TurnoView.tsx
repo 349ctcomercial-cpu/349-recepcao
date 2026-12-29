@@ -7,9 +7,11 @@ import {
   Lock,
   Plus,
   Trash2,
+  UserPlus,
+  Users,
   Wallet,
 } from 'lucide-react';
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { apiRequest } from '../../lib/api';
 import {
   calcularResumoFinanceiro,
@@ -20,7 +22,13 @@ import {
   parseBRLToCentavos,
   todayISO,
 } from '../../lib/format';
-import type { AppStatePayload, Turno, UsuarioPublico, ViewRoute } from '../../types/domain';
+import type {
+  AppStatePayload,
+  FocusTarget,
+  Turno,
+  UsuarioPublico,
+  ViewRoute,
+} from '../../types/domain';
 
 interface TurnoViewProps {
   state: AppStatePayload;
@@ -30,6 +38,8 @@ interface TurnoViewProps {
   onRefresh: () => Promise<void>;
   onNotify: (msg: string, type?: 'ok' | 'err') => void;
   onNavigate?: (route: ViewRoute) => void;
+  focusTarget?: FocusTarget | null;
+  onOpenFocus?: (target: Omit<FocusTarget, 'nonce'>) => void;
 }
 
 export function TurnoView({
@@ -40,14 +50,23 @@ export function TurnoView({
   onRefresh,
   onNotify,
   onNavigate,
+  focusTarget,
+  onOpenFocus,
 }: TurnoViewProps) {
   const [dataOp, setDataOp] = useState(todayISO());
   const [configId, setConfigId] = useState<number>(state.configuracoes_turnos[0]?.id || 1);
   const [valorInicial, setValorInicial] = useState('150,00');
   const [entreguePor, setEntreguePor] = useState<string>('');
+  const [participantesIds, setParticipantesIds] = useState<number[]>([]);
   const [obsIniciais, setObsIniciais] = useState('');
   const [submittingOpen, setSubmittingOpen] = useState(false);
   const [openError, setOpenError] = useState<string | null>(null);
+
+  // Active shift participants state
+  const [novoParticipanteId, setNovoParticipanteId] = useState<string>('');
+  const [busyParticipante, setBusyParticipante] = useState(false);
+  const [highlightedTurnoId, setHighlightedTurnoId] = useState<number | null>(null);
+  const lastAutoTurnoAntId = useRef<number | null>(null);
 
   // Closing shift state
   const [valorEntregue, setValorEntregue] = useState('');
@@ -63,7 +82,21 @@ export function TurnoView({
   const [deleteTurnoError, setDeleteTurnoError] = useState<string | null>(null);
 
   const isAdmin = usuario.perfil === 'ADMINISTRADOR';
+  const isPriv = isAdmin || usuario.perfil === 'GERENCIA';
   const hojeStr = useMemo(() => todayISO(), []);
+
+  const colegasAtivos = useMemo(
+    () => state.usuarios.filter((u) => u.ativo && !u.excluido && u.id !== usuario.id),
+    [state.usuarios, usuario.id]
+  );
+
+  const meusTurnosPendentesConfirmacao = useMemo(() => {
+    return state.turnos.filter((t) => {
+      if (t.status !== 'ENCERRADO') return false;
+      const list = state.turnos_participantes?.[String(t.id)] || [];
+      return list.some((p) => p.usuario_id === usuario.id && !p.confirmado_em);
+    });
+  }, [state.turnos, state.turnos_participantes, usuario.id]);
 
   // Smart lookup: prefer latest shift on the SAME dataOp, otherwise latest closed shift prior to dataOp
   const turnoAnterior = useMemo(() => {
@@ -99,11 +132,29 @@ export function TurnoView({
     if (valorEsperadoAnterior !== null && receberEsperado) {
       setValorInicial((valorEsperadoAnterior / 100).toFixed(2).replace('.', ','));
     }
-    if (turnoAnterior && !entreguePor) {
+    if (turnoAnterior && lastAutoTurnoAntId.current !== turnoAnterior.id) {
       const u = state.usuarios.find((usr) => usr.id === turnoAnterior.usuario_id);
-      if (u) setEntreguePor(String(u.funcionario_id));
+      if (u) {
+        setEntreguePor(String(u.funcionario_id));
+        lastAutoTurnoAntId.current = turnoAnterior.id;
+      }
     }
-  }, [valorEsperadoAnterior, receberEsperado, turnoAnterior?.id]);
+  }, [valorEsperadoAnterior, receberEsperado, turnoAnterior?.id, state.usuarios]);
+
+  useEffect(() => {
+    if (focusTarget?.tipo === 'turno') {
+      setHighlightedTurnoId(focusTarget.id);
+      const timer = window.setTimeout(() => {
+        const el = document.getElementById(`turno-row-${focusTarget.id}`);
+        el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }, 120);
+      const clearTimer = window.setTimeout(() => setHighlightedTurnoId(null), 5000);
+      return () => {
+        window.clearTimeout(timer);
+        window.clearTimeout(clearTimer);
+      };
+    }
+  }, [focusTarget?.nonce, focusTarget?.tipo, focusTarget?.id]);
 
   const valorInicialCentavos = parseBRLToCentavos(valorInicial);
   const diferencaAbertura =
@@ -158,9 +209,11 @@ export function TurnoView({
           valor_inicial: efetivoCentavos,
           entregue_por: entreguePor ? Number(entreguePor) : null,
           observacoes: obsFinalAbrir,
+          participantes_ids: participantesIds,
         },
       });
       setObsIniciais('');
+      setParticipantesIds([]);
       onSelectTurno(criado.id);
       await onRefresh();
       onNotify(`Turno #${criado.id} aberto com sucesso! Agora você já pode lançar Caixa, Checklist e Ocorrências.`, 'ok');
@@ -263,6 +316,46 @@ export function TurnoView({
     }
   }
 
+  function toggleParticipanteOpen(userId: number) {
+    setParticipantesIds((prev) =>
+      prev.includes(userId) ? prev.filter((id) => id !== userId) : [...prev, userId]
+    );
+  }
+
+  async function handleAddParticipanteAtivo() {
+    if (!turnoAtivo || !novoParticipanteId) return;
+    setBusyParticipante(true);
+    try {
+      await apiRequest(`/api/turnos/${turnoAtivo.id}/participantes`, {
+        method: 'POST',
+        body: { usuario_id: Number(novoParticipanteId) },
+      });
+      setNovoParticipanteId('');
+      await onRefresh();
+      onNotify('Participante adicionado à equipe deste turno.', 'ok');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Erro ao adicionar participante.', 'err');
+    } finally {
+      setBusyParticipante(false);
+    }
+  }
+
+  async function handleRemoveParticipanteAtivo(userId: number) {
+    if (!turnoAtivo) return;
+    setBusyParticipante(true);
+    try {
+      await apiRequest(`/api/turnos/${turnoAtivo.id}/participantes/${userId}`, {
+        method: 'DELETE',
+      });
+      await onRefresh();
+      onNotify('Participante removido do turno.', 'ok');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Erro ao remover participante.', 'err');
+    } finally {
+      setBusyParticipante(false);
+    }
+  }
+
   const getUserName = (id: number | null | undefined) => {
     if (!id) return '—';
     return state.usuarios.find((u) => u.id === id)?.funcionario_nome || `#${id}`;
@@ -272,8 +365,65 @@ export function TurnoView({
     return c ? `${c.nome} (${c.entrada}–${c.saida})` : `#${id}`;
   };
 
+  const participantesAtivo = turnoAtivo ? state.turnos_participantes?.[String(turnoAtivo.id)] || [] : [];
+  const canManageParticipantesAtivo = Boolean(
+    turnoAtivo && (turnoAtivo.usuario_id === usuario.id || isPriv) && turnoAtivo.status !== 'ENCERRADO'
+  );
+  const candidatosParticipanteAtivo = turnoAtivo
+    ? state.usuarios.filter(
+        (u) =>
+          u.ativo &&
+          !u.excluido &&
+          u.id !== turnoAtivo.usuario_id &&
+          !participantesAtivo.some((p) => p.usuario_id === u.id)
+      )
+    : [];
+
   return (
     <div className="space-y-6">
+      {meusTurnosPendentesConfirmacao.length > 0 && (
+        <section className="bg-amber-50 dark:bg-amber-950/40 border-2 border-amber-400 dark:border-amber-700 rounded-xl p-5 space-y-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-bold text-amber-900 dark:text-amber-200 flex items-center gap-2">
+                <Users className="w-4 h-4 shrink-0" />
+                <span>
+                  Você participou de {meusTurnosPendentesConfirmacao.length} turno(s) fechado(s) aguardando sua confirmação
+                </span>
+              </h2>
+              <p className="text-xs text-amber-800 dark:text-amber-300 mt-0.5">
+                Confira o fechamento do caixa e confirme sua participação (ou registre uma objeção, se necessário).
+              </p>
+            </div>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {meusTurnosPendentesConfirmacao.map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => {
+                  const temPass = state.passagens_servico.some((p) => p.turno_id === t.id);
+                  if (onOpenFocus) {
+                    onOpenFocus({
+                      route: temPass ? 'passagem' : 'turno',
+                      tipo: temPass ? 'passagem' : 'turno',
+                      id: t.id,
+                    });
+                  } else if (onNavigate && temPass) {
+                    onNavigate('passagem');
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold cursor-pointer"
+              >
+                <span>
+                  Analisar e confirmar Turno #{t.id} ({formatDateBR(t.data_operacao)})
+                </span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
       {/* Step-by-step orientation strip */}
       <section className="bg-white dark:bg-[#1B1336] border border-[#E4E1F0] dark:border-[#2F2357] rounded-xl p-5">
         <div className="text-sm font-semibold text-slate-900 dark:text-white mb-2">
@@ -480,7 +630,7 @@ export function TurnoView({
 
               <div>
                 <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-                  Caixa recebido de (opcional)
+                  Caixa recebido de (turno anterior)
                 </label>
                 <select
                   value={entreguePor}
@@ -496,8 +646,49 @@ export function TurnoView({
                       </option>
                     ))}
                 </select>
+                {turnoAnterior && (
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
+                    Puxado automaticamente do turno anterior (#{turnoAnterior.id} —{' '}
+                    <strong>{getUserName(turnoAnterior.usuario_id)}</strong>). Só altere se outra pessoa tiver entregue.
+                  </p>
+                )}
               </div>
             </div>
+
+            {colegasAtivos.length > 0 && (
+              <div className="p-3.5 rounded-lg bg-[#F7F5FC] dark:bg-[#140E2A] border border-[#E4E1F0] dark:border-[#2F2357] space-y-2">
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-[#362569] dark:text-[#E4FE43]">
+                  <Users className="w-3.5 h-3.5" />
+                  <span>Mais alguém vai ficar no caixa neste turno? (opcional)</span>
+                </div>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Quem for adicionado precisará conferir e confirmar o fechamento depois que o turno for encerrado (podendo registrar objeções se houver).
+                </p>
+                <div className="flex flex-wrap gap-2 pt-1">
+                  {colegasAtivos.map((u) => {
+                    const checked = participantesIds.includes(u.id);
+                    return (
+                      <label
+                        key={u.id}
+                        className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border text-xs cursor-pointer select-none transition-colors ${
+                          checked
+                            ? 'bg-[#362569] border-[#362569] text-white dark:bg-[#E4FE43] dark:border-[#E4FE43] dark:text-[#1D123D] font-semibold'
+                            : 'bg-white dark:bg-[#1B1336] border-[#DFDCEB] dark:border-[#372866] text-slate-700 dark:text-slate-200 hover:bg-[#EFEAFA] dark:hover:bg-[#261B4B]'
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => toggleParticipanteOpen(u.id)}
+                          className="accent-[#362569] dark:accent-[#1D123D]"
+                        />
+                        <span>{u.funcionario_nome}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
 
             <div>
               <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
@@ -606,6 +797,67 @@ export function TurnoView({
                     </div>
                   )}
                 </div>
+              </div>
+
+              {/* Active Shift Team Management */}
+              <div className="p-3.5 rounded-lg bg-[#F7F5FC] dark:bg-[#140E2A] border border-[#E4E1F0] dark:border-[#2F2357] space-y-2.5 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 font-semibold text-[#362569] dark:text-[#E4FE43]">
+                    <Users className="w-3.5 h-3.5" />
+                    <span>Equipe neste turno ({1 + participantesAtivo.length})</span>
+                  </div>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-white dark:bg-[#1B1336] border border-[#DFDCEB] dark:border-[#372866] font-medium">
+                    {getUserName(turnoAtivo.usuario_id)}{' '}
+                    <span className="text-[10px] text-slate-400">(abriu)</span>
+                  </span>
+                  {participantesAtivo.map((pt) => (
+                    <span
+                      key={pt.usuario_id}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[#EFEAFA] dark:bg-[#241A47] border border-[#CFC7EB] dark:border-[#413075] font-medium"
+                    >
+                      <span>{getUserName(pt.usuario_id)}</span>
+                      {canManageParticipantesAtivo && (
+                        <button
+                          type="button"
+                          disabled={busyParticipante}
+                          onClick={() => void handleRemoveParticipanteAtivo(pt.usuario_id)}
+                          className="text-slate-500 hover:text-red-600 cursor-pointer disabled:opacity-40"
+                          title="Remover participante"
+                          aria-label="Remover participante"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                        </button>
+                      )}
+                    </span>
+                  ))}
+                </div>
+                {canManageParticipantesAtivo && candidatosParticipanteAtivo.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    <select
+                      value={novoParticipanteId}
+                      onChange={(e) => setNovoParticipanteId(e.target.value)}
+                      className="flex-1 min-w-[160px] px-2.5 py-1.5 text-xs rounded-lg border border-[#DFDCEB] dark:border-[#372866] bg-white dark:bg-[#1B1336]"
+                    >
+                      <option value="">Adicionar outra pessoa ao turno...</option>
+                      {candidatosParticipanteAtivo.map((u) => (
+                        <option key={u.id} value={u.id}>
+                          {u.funcionario_nome}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      disabled={!novoParticipanteId || busyParticipante}
+                      onClick={() => void handleAddParticipanteAtivo()}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#362569] hover:bg-[#2A1C54] dark:bg-[#E4FE43] dark:hover:bg-[#d5f132] text-white dark:text-[#1D123D] text-xs font-semibold disabled:opacity-50 cursor-pointer"
+                    >
+                      <UserPlus className="w-3.5 h-3.5" />
+                      <span>Adicionar</span>
+                    </button>
+                  </div>
+                )}
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -786,16 +1038,23 @@ export function TurnoView({
                 state.turnos.map((t) => {
                   const selected = turnoAtivo?.id === t.id;
                   const canSelect = t.status !== 'ENCERRADO';
+                  const parts = state.turnos_participantes?.[String(t.id)] || [];
+                  const pendentesPart = parts.filter((pt) => !pt.confirmado_em);
+                  const comObjecao = parts.filter((pt) => Boolean(pt.objecao));
+                  const isHighlighted = highlightedTurnoId === t.id;
                   return (
                     <tr
                       key={t.id}
+                      id={`turno-row-${t.id}`}
                       onClick={() => canSelect && onSelectTurno(t.id)}
                       className={`transition-colors ${canSelect ? 'cursor-pointer' : ''} ${
-                        selected
-                          ? 'bg-[#EFEAFA] dark:bg-[#2A1E52]/65'
-                          : canSelect
-                            ? 'hover:bg-[#F7F5FC] dark:hover:bg-[#261B4B]/40'
-                            : 'opacity-80'
+                        isHighlighted
+                          ? 'bg-amber-100 dark:bg-amber-900/40 ring-2 ring-inset ring-amber-500'
+                          : selected
+                            ? 'bg-[#EFEAFA] dark:bg-[#2A1E52]/65'
+                            : canSelect
+                              ? 'hover:bg-[#F7F5FC] dark:hover:bg-[#261B4B]/40'
+                              : 'opacity-90'
                       }`}
                     >
                       <td className="px-4 py-2.5 font-medium whitespace-nowrap">
@@ -805,7 +1064,30 @@ export function TurnoView({
                       <td className="px-4 py-2.5 font-mono tabular-nums whitespace-nowrap">
                         {formatDateBR(t.data_operacao)}
                       </td>
-                      <td className="px-4 py-2.5">{getUserName(t.usuario_id)}</td>
+                      <td className="px-4 py-2.5">
+                        <div>{getUserName(t.usuario_id)}</div>
+                        {parts.length > 0 && (
+                          <div className="text-[10px] mt-0.5 space-y-0.5">
+                            {t.status !== 'ENCERRADO' ? (
+                              <span className="text-slate-500 dark:text-slate-400">
+                                +{parts.map((pt) => getUserName(pt.usuario_id)).join(', ')}
+                              </span>
+                            ) : comObjecao.length > 0 ? (
+                              <span className="text-red-700 dark:text-red-400 font-semibold">
+                                Objeção: {comObjecao.map((pt) => getUserName(pt.usuario_id)).join(', ')}
+                              </span>
+                            ) : pendentesPart.length > 0 ? (
+                              <span className="text-amber-700 dark:text-amber-400 font-semibold">
+                                Falta confirmar: {pendentesPart.map((pt) => getUserName(pt.usuario_id)).join(', ')}
+                              </span>
+                            ) : (
+                              <span className="text-emerald-700 dark:text-emerald-400 font-medium">
+                                Equipe confirmou ({parts.length}/{parts.length})
+                              </span>
+                            )}
+                          </div>
+                        )}
+                      </td>
                       <td className="px-4 py-2.5 whitespace-nowrap">
                         <span
                           className={`font-medium ${

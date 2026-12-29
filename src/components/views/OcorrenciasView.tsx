@@ -10,7 +10,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { apiRequest, downloadAuthorizedFile } from '../../lib/api';
 import {
   formatDateTimeBR,
@@ -20,6 +20,7 @@ import {
 import {
   CATEGORIAS_OCORRENCIA,
   type AppStatePayload,
+  type FocusTarget,
   type GravidadeOcorrencia,
   type Ocorrencia,
   type SituacaoOcorrencia,
@@ -35,6 +36,7 @@ interface OcorrenciasViewProps {
   onRefresh: () => Promise<void>;
   onNotify: (msg: string, type?: 'ok' | 'err') => void;
   onNavigate?: (route: ViewRoute) => void;
+  focusTarget?: FocusTarget | null;
 }
 
 export function OcorrenciasView({
@@ -44,6 +46,7 @@ export function OcorrenciasView({
   onRefresh,
   onNotify,
   onNavigate,
+  focusTarget,
 }: OcorrenciasViewProps) {
   const [titulo, setTitulo] = useState('');
   const [descricao, setDescricao] = useState('');
@@ -59,8 +62,25 @@ export function OcorrenciasView({
   const [formError, setFormError] = useState<string | null>(null);
   const [confirmDeleteOcId, setConfirmDeleteOcId] = useState<number | null>(null);
   const [deletingOcId, setDeletingOcId] = useState<number | null>(null);
+  const [highlightedOcId, setHighlightedOcId] = useState<number | null>(null);
 
   const isAdmin = usuario.perfil === 'ADMINISTRADOR';
+
+  useEffect(() => {
+    if (focusTarget?.tipo === 'ocorrencia') {
+      setFiltroSituacao('TODAS');
+      setHighlightedOcId(focusTarget.id);
+      const timer = window.setTimeout(() => {
+        const el = document.getElementById(`ocorrencia-card-${focusTarget.id}`);
+        el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }, 120);
+      const clearTimer = window.setTimeout(() => setHighlightedOcId(null), 5000);
+      return () => {
+        window.clearTimeout(timer);
+        window.clearTimeout(clearTimer);
+      };
+    }
+  }, [focusTarget?.nonce, focusTarget?.tipo, focusTarget?.id]);
 
   // Inline editing for follow-up updates on existing occurrences
   const [editingOcId, setEditingOcId] = useState<number | null>(null);
@@ -455,8 +475,17 @@ export function OcorrenciasView({
           ) : (
             listaFiltrada.map((oc) => {
               const isEditing = editingOcId === oc.id;
+              const isHighlighted = highlightedOcId === oc.id;
               return (
-                <div key={oc.id} className="p-5 space-y-3">
+                <div
+                  key={oc.id}
+                  id={`ocorrencia-card-${oc.id}`}
+                  className={`p-5 space-y-3 transition-colors ${
+                    isHighlighted
+                      ? 'bg-amber-50 dark:bg-amber-900/30 ring-2 ring-inset ring-amber-500'
+                      : ''
+                  }`}
+                >
                   <div className="flex flex-col md:flex-row md:items-start justify-between gap-3">
                     <div className="space-y-1">
                       <div className="text-xs text-slate-500 dark:text-slate-400">

@@ -76,6 +76,31 @@ export interface PlanoAcademia {
   ativo: boolean;
 }
 
+export interface ParticipanteTurno {
+  usuario_id: number;
+  confirmado_em: string | null;
+  objecao: string | null;
+  adicionado_por: number;
+  adicionado_em: string;
+}
+
+export interface NotificacaoUrgente {
+  id: string;
+  severidade: 'CRITICA' | 'ALTA' | 'ATENCAO';
+  titulo: string;
+  resumo: string;
+  route: ViewRoute;
+  targetTipo: 'turno' | 'passagem' | 'ocorrencia' | 'checklist';
+  targetId: number;
+}
+
+export interface FocusTarget {
+  route: ViewRoute;
+  tipo: 'turno' | 'passagem' | 'ocorrencia' | 'checklist';
+  id: number;
+  nonce: number;
+}
+
 export interface RegistroChecklist {
   id: number;
   turno_id: number;
@@ -209,6 +234,7 @@ export interface AppStatePayload {
   backups: BackupRegistro[];
   configuracoes_sistema: Record<string, string>;
   planos: PlanoAcademia[];
+  turnos_participantes: Record<string, ParticipanteTurno[]>;
   terminais_conectados: TerminalConectado[];
 }
 
