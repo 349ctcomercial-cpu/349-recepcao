@@ -1,17 +1,42 @@
-import { Database, Download, Mail, Plus, RefreshCw, ShieldCheck, Trash2 } from 'lucide-react';
+import {
+  AlertTriangle,
+  ArrowLeftRight,
+  ArrowRight,
+  Clock,
+  Mail,
+  Plus,
+  Trash2,
+  Users,
+  Wallet,
+} from 'lucide-react';
 import React, { useState } from 'react';
-import { apiRequest, downloadAuthorizedFile } from '../../lib/api';
-import { formatBRL, formatDateTimeBR, labelPerfil, parseBRLToCentavos } from '../../lib/format';
-import type { AppStatePayload, Perfil } from '../../types/domain';
+import { apiRequest } from '../../lib/api';
+import {
+  formatBRL,
+  formatDateBR,
+  labelPerfil,
+  labelStatusPassagem,
+  labelStatusTurno,
+  parseBRLToCentavos,
+} from '../../lib/format';
+import type { AppStatePayload, Perfil, ViewRoute } from '../../types/domain';
 
 interface AdminViewProps {
   state: AppStatePayload;
   currentUserId: number;
   onRefresh: () => Promise<void>;
   onNotify: (msg: string, type?: 'ok' | 'err') => void;
+  onNavigate?: (route: ViewRoute) => void;
 }
 
-export function AdminView({ state, currentUserId, onRefresh, onNotify }: AdminViewProps) {
+export function AdminView({
+  state,
+  currentUserId,
+  onRefresh,
+  onNotify,
+  onNavigate,
+}: AdminViewProps) {
+  // Users
   const [nome, setNome] = useState('');
   const [email, setEmail] = useState('');
   const [senha, setSenha] = useState('');
@@ -22,21 +47,44 @@ export function AdminView({ state, currentUserId, onRefresh, onNotify }: AdminVi
   const [confirmingDeleteId, setConfirmingDeleteId] = useState<number | null>(null);
   const [deletingId, setDeletingId] = useState<number | null>(null);
 
+  // Quick deletion of shifts & handovers
+  const [confirmDeleteTurnoId, setConfirmDeleteTurnoId] = useState<number | null>(null);
+  const [deletingTurnoId, setDeletingTurnoId] = useState<number | null>(null);
+  const [confirmDeletePassId, setConfirmDeletePassId] = useState<number | null>(null);
+  const [deletingPassId, setDeletingPassId] = useState<number | null>(null);
+
+  // Shifts config & checklist
   const [novoTurnoNome, setNovoTurnoNome] = useState('');
   const [novoTurnoEntrada, setNovoTurnoEntrada] = useState('06:00');
   const [novoTurnoSaida, setNovoTurnoSaida] = useState('14:00');
-
   const [novoItemNome, setNovoItemNome] = useState('');
+
+  // Plans
   const [novoPlanoNome, setNovoPlanoNome] = useState('');
   const [novoPlanoValor, setNovoPlanoValor] = useState('');
   const [busyPlano, setBusyPlano] = useState(false);
   const [confirmDeletePlanoId, setConfirmDeletePlanoId] = useState<string | null>(null);
   const [deletingPlanoId, setDeletingPlanoId] = useState<string | null>(null);
+
+  // Academy name
   const [estabelecimento, setEstabelecimento] = useState(state.estabelecimento);
-  const [retencaoDias, setRetencaoDias] = useState(
-    state.configuracoes_sistema.backup_retencao_dias || '30'
-  );
-  const [busyBackup, setBusyBackup] = useState(false);
+  const [savingName, setSavingName] = useState(false);
+
+  // Wipe all records modal
+  const [wipeModalOpen, setWipeModalOpen] = useState(false);
+  const [wipeInput, setWipeInput] = useState('');
+  const [wiping, setWiping] = useState(false);
+  const [wipeError, setWipeError] = useState<string | null>(null);
+
+  const getUserName = (id: number | null | undefined) => {
+    if (!id) return '—';
+    return state.usuarios.find((u) => u.id === id)?.funcionario_nome || `#${id}`;
+  };
+
+  const getCfgName = (id: number) => {
+    const c = state.configuracoes_turnos.find((x) => x.id === id);
+    return c ? c.nome : `#${id}`;
+  };
 
   async function handleAddUser(e: React.FormEvent) {
     e.preventDefault();
@@ -56,7 +104,10 @@ export function AdminView({ state, currentUserId, onRefresh, onNotify }: AdminVi
       setEmail('');
       setSenha('');
       await onRefresh();
-      onNotify('Usuário criado. No primeiro acesso ele será orientado a definir sua própria senha.', 'ok');
+      onNotify(
+        'Usuário criado com sucesso! No primeiro acesso ele escolherá a própria senha.',
+        'ok'
+      );
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Erro ao criar usuário.';
       setUserError(msg);
@@ -76,7 +127,7 @@ export function AdminView({ state, currentUserId, onRefresh, onNotify }: AdminVi
           body: { redirect_to: `${window.location.origin}/redefinir-senha` },
         }
       );
-      onNotify(`Link de redefinição enviado para ${res.email}.`, 'ok');
+      onNotify(`Link de nova senha enviado para ${res.email}.`, 'ok');
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Erro ao enviar link de senha.', 'err');
     } finally {
@@ -92,7 +143,7 @@ export function AdminView({ state, currentUserId, onRefresh, onNotify }: AdminVi
         body: { ativo: !ativo },
       });
       await onRefresh();
-      onNotify(ativo ? 'Usuário desativado.' : 'Usuário reativado.', 'ok');
+      onNotify(ativo ? 'Acesso desativado.' : 'Acesso reativado.', 'ok');
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Erro ao alterar usuário.';
       setUserError(msg);
@@ -112,16 +163,44 @@ export function AdminView({ state, currentUserId, onRefresh, onNotify }: AdminVi
       await onRefresh();
       onNotify(
         res.historico_preservado
-          ? `Acesso e login de ${nomeUsuario} excluídos. Todo o histórico operacional foi preservado.`
-          : `Conta de ${nomeUsuario} excluída permanentemente do banco.`,
+          ? `Conta de ${nomeUsuario} excluída. Os registros antigos permanecem salvos.`
+          : `Conta de ${nomeUsuario} excluída permanentemente.`,
         'ok'
       );
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Erro ao excluir conta do usuário.';
+      const msg = err instanceof Error ? err.message : 'Erro ao excluir conta.';
       setUserError(msg);
       onNotify(msg, 'err');
     } finally {
       setDeletingId(null);
+    }
+  }
+
+  async function handleDeleteTurno(id: number) {
+    setDeletingTurnoId(id);
+    try {
+      await apiRequest(`/api/admin/turnos/${id}`, { method: 'DELETE' });
+      setConfirmDeleteTurnoId(null);
+      await onRefresh();
+      onNotify(`Turno #${id} e todos os dados ligados a ele foram excluídos permanentemente.`, 'ok');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Erro ao excluir turno.', 'err');
+    } finally {
+      setDeletingTurnoId(null);
+    }
+  }
+
+  async function handleDeletePassagem(id: number) {
+    setDeletingPassId(id);
+    try {
+      await apiRequest(`/api/admin/passagens/${id}`, { method: 'DELETE' });
+      setConfirmDeletePassId(null);
+      await onRefresh();
+      onNotify(`Passagem #${id} excluída permanentemente.`, 'ok');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Erro ao excluir passagem.', 'err');
+    } finally {
+      setDeletingPassId(null);
     }
   }
 
@@ -138,7 +217,7 @@ export function AdminView({ state, currentUserId, onRefresh, onNotify }: AdminVi
       });
       setNovoTurnoNome('');
       await onRefresh();
-      onNotify('Configuração de turno salva.', 'ok');
+      onNotify('Horário de turno adicionado.', 'ok');
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Erro ao salvar turno.', 'err');
     }
@@ -183,7 +262,7 @@ export function AdminView({ state, currentUserId, onRefresh, onNotify }: AdminVi
     if (novoPlanoValor.trim()) {
       const parsed = parseBRLToCentavos(novoPlanoValor);
       if (parsed === null || parsed < 0) {
-        onNotify('Informe um valor sugerido válido (ex.: 149,90) ou deixe em branco.', 'err');
+        onNotify('Informe um valor válido (ex.: 149,90) ou deixe em branco.', 'err');
         return;
       }
       valorCentavos = parsed;
@@ -192,15 +271,12 @@ export function AdminView({ state, currentUserId, onRefresh, onNotify }: AdminVi
     try {
       await apiRequest('/api/admin/planos', {
         method: 'POST',
-        body: {
-          nome: nomeTrim,
-          valor_padrao: valorCentavos,
-        },
+        body: { nome: nomeTrim, valor_padrao: valorCentavos },
       });
       setNovoPlanoNome('');
       setNovoPlanoValor('');
       await onRefresh();
-      onNotify('Plano adicionado à lista padrão do Caixa.', 'ok');
+      onNotify('Plano adicionado à lista do Caixa.', 'ok');
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Erro ao adicionar plano.', 'err');
     } finally {
@@ -214,7 +290,7 @@ export function AdminView({ state, currentUserId, onRefresh, onNotify }: AdminVi
       await apiRequest(`/api/admin/planos/${encodeURIComponent(id)}`, { method: 'DELETE' });
       setConfirmDeletePlanoId(null);
       await onRefresh();
-      onNotify('Plano removido da lista padrão.', 'ok');
+      onNotify('Plano removido da lista.', 'ok');
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Erro ao excluir plano.', 'err');
     } finally {
@@ -222,62 +298,154 @@ export function AdminView({ state, currentUserId, onRefresh, onNotify }: AdminVi
     }
   }
 
-  async function handleSaveSystemConfig() {
+  async function handleSaveAcademyName(e: React.FormEvent) {
+    e.preventDefault();
+    if (estabelecimento.trim().length < 2) return;
+    setSavingName(true);
     try {
       await apiRequest('/api/admin/config-sistema', {
         method: 'PATCH',
-        body: {
-          estabelecimento: estabelecimento.trim(),
-          backup_retencao_dias: String(Number(retencaoDias) || 30),
-        },
+        body: { estabelecimento: estabelecimento.trim() },
       });
       await onRefresh();
-      onNotify('Configurações do sistema atualizadas.', 'ok');
+      onNotify('Nome atualizado com sucesso.', 'ok');
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Erro ao salvar configurações.', 'err');
-    }
-  }
-
-  async function handleCreateBackup() {
-    setBusyBackup(true);
-    try {
-      await apiRequest('/api/admin/backups', { method: 'POST' });
-      await onRefresh();
-      onNotify('Backup salvo no Supabase Storage com SHA-256.', 'ok');
-    } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Erro ao gerar backup.', 'err');
+      onNotify(err instanceof Error ? err.message : 'Erro ao salvar nome.', 'err');
     } finally {
-      setBusyBackup(false);
+      setSavingName(false);
     }
   }
 
-  async function handleVerifyBackup(arquivo: string) {
+  async function handleWipeAllRecords() {
+    setWipeError(null);
+    if (wipeInput.trim().toUpperCase() !== 'LIMPAR') {
+      setWipeError('Digite a palavra LIMPAR em letras maiúsculas para confirmar.');
+      return;
+    }
+    setWiping(true);
     try {
-      const res = await apiRequest<{ integro: boolean }>(
-        `/api/admin/backups/verificar?arquivo=${encodeURIComponent(arquivo)}`
-      );
-      onNotify(
-        res.integro
-          ? `Backup ${arquivo} íntegro (SHA-256 confirmado).`
-          : `ATENÇÃO: falha de integridade em ${arquivo}!`,
-        res.integro ? 'ok' : 'err'
-      );
+      await apiRequest('/api/admin/limpar-registros', {
+        method: 'POST',
+        body: { confirmacao: 'LIMPAR' },
+      });
+      setWipeModalOpen(false);
+      setWipeInput('');
+      await onRefresh();
+      onNotify('Todos os registros foram apagados. As contas de usuários foram mantidas.', 'ok');
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Erro na verificação.', 'err');
+      const msg = err instanceof Error ? err.message : 'Não foi possível limpar os registros.';
+      setWipeError(msg);
+      onNotify(msg, 'err');
+    } finally {
+      setWiping(false);
     }
   }
+
+  const usuariosAtivos = state.usuarios.filter((u) => !u.excluido);
+  const turnosAbertosCount = state.turnos.filter((t) => t.status !== 'ENCERRADO').length;
+  const totalRegistros =
+    state.turnos.length +
+    state.passagens_servico.length +
+    state.movimentacoes_financeiras.length +
+    state.ocorrencias.length +
+    state.pendencias.length +
+    state.registros_checklist.length;
 
   return (
     <div className="space-y-6">
+      {/* Quick Overview Cards */}
+      <section className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+        <button
+          type="button"
+          onClick={() => onNavigate?.('turno')}
+          className="text-left p-4 rounded-xl bg-white dark:bg-[#1B1336] border border-[#E4E1F0] dark:border-[#2F2357] hover:border-[#4E3596] dark:hover:border-[#E4FE43] transition-colors cursor-pointer"
+        >
+          <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
+            <span>Turnos</span>
+            <Clock className="w-4 h-4 text-[#4E3596] dark:text-[#E4FE43]" />
+          </div>
+          <div className="text-2xl font-mono font-bold text-slate-900 dark:text-white mt-1">
+            {state.turnos.length}
+          </div>
+          <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+            {turnosAbertosCount} aberto(s)
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onNavigate?.('passagem')}
+          className="text-left p-4 rounded-xl bg-white dark:bg-[#1B1336] border border-[#E4E1F0] dark:border-[#2F2357] hover:border-[#4E3596] dark:hover:border-[#E4FE43] transition-colors cursor-pointer"
+        >
+          <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
+            <span>Passagens</span>
+            <ArrowLeftRight className="w-4 h-4 text-[#4E3596] dark:text-[#E4FE43]" />
+          </div>
+          <div className="text-2xl font-mono font-bold text-slate-900 dark:text-white mt-1">
+            {state.passagens_servico.length}
+          </div>
+          <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+            Clique para gerenciar
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onNavigate?.('financeiro')}
+          className="text-left p-4 rounded-xl bg-white dark:bg-[#1B1336] border border-[#E4E1F0] dark:border-[#2F2357] hover:border-[#4E3596] dark:hover:border-[#E4FE43] transition-colors cursor-pointer"
+        >
+          <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
+            <span>Lanç. Caixa</span>
+            <Wallet className="w-4 h-4 text-[#4E3596] dark:text-[#E4FE43]" />
+          </div>
+          <div className="text-2xl font-mono font-bold text-slate-900 dark:text-white mt-1">
+            {state.movimentacoes_financeiras.length}
+          </div>
+          <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+            Clique para gerenciar
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onNavigate?.('ocorrencias')}
+          className="text-left p-4 rounded-xl bg-white dark:bg-[#1B1336] border border-[#E4E1F0] dark:border-[#2F2357] hover:border-[#4E3596] dark:hover:border-[#E4FE43] transition-colors cursor-pointer"
+        >
+          <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
+            <span>Ocorrências</span>
+            <AlertTriangle className="w-4 h-4 text-[#4E3596] dark:text-[#E4FE43]" />
+          </div>
+          <div className="text-2xl font-mono font-bold text-slate-900 dark:text-white mt-1">
+            {state.ocorrencias.length}
+          </div>
+          <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+            Clique para gerenciar
+          </div>
+        </button>
+
+        <div className="p-4 rounded-xl bg-white dark:bg-[#1B1336] border border-[#E4E1F0] dark:border-[#2F2357]">
+          <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
+            <span>Contas</span>
+            <Users className="w-4 h-4 text-[#4E3596] dark:text-[#E4FE43]" />
+          </div>
+          <div className="text-2xl font-mono font-bold text-slate-900 dark:text-white mt-1">
+            {usuariosAtivos.length}
+          </div>
+          <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+            Sempre preservadas
+          </div>
+        </div>
+      </section>
+
       {/* Users Management */}
       <section className="bg-white dark:bg-[#1B1336] border border-[#E4E1F0] dark:border-[#2F2357] rounded-xl p-6 space-y-5">
         <div>
           <h2 className="text-base font-semibold text-slate-900 dark:text-white">
-            Usuários e controle de acesso
+            1. Contas de usuários e acessos
           </h2>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-            O e-mail cadastrado será usado para login e envio de links de redefinição de senha. No
-            primeiro acesso o usuário define sua senha pessoal.
+            Crie, desative, envie link de nova senha ou exclua contas de funcionários. No primeiro
+            acesso, cada pessoa escolhe a própria senha.
           </p>
         </div>
 
@@ -294,7 +462,7 @@ export function AdminView({ state, currentUserId, onRefresh, onNotify }: AdminVi
           <input
             type="email"
             required
-            placeholder="E-mail (login e redefinição)"
+            placeholder="E-mail de acesso"
             value={email}
             onChange={(e) => setEmail(e.target.value)}
             className="px-3 py-2 text-xs rounded-lg border border-[#DFDCEB] dark:border-[#372866] bg-white dark:bg-[#140E2A]"
@@ -339,106 +507,348 @@ export function AdminView({ state, currentUserId, onRefresh, onNotify }: AdminVi
               <tr>
                 <th className="text-left font-medium py-2 pr-4">Funcionário</th>
                 <th className="text-left font-medium py-2 pr-4">E-mail</th>
-                <th className="text-left font-medium py-2 pr-4">Perfil</th>
+                <th className="text-left font-medium py-2 pr-4">Tipo</th>
                 <th className="text-left font-medium py-2 pr-4">Status</th>
                 <th className="text-right font-medium py-2">Ações</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#EEEBF6] dark:divide-[#281E4A]">
-              {state.usuarios
-                .filter((u) => !u.excluido)
-                .map((u) => {
-                  const displayEmail = u.email || u.login;
-                  const hasRealEmail = Boolean(
-                    displayEmail && displayEmail.includes('@') && !displayEmail.endsWith('.local')
-                  );
-                  const isSelf = u.id === currentUserId;
-                  const isConfirming = confirmingDeleteId === u.id;
-                  return (
-                    <tr key={u.id}>
-                      <td className="py-2.5 pr-4 font-medium">{u.funcionario_nome}</td>
-                      <td className="py-2.5 pr-4 font-mono text-slate-600 dark:text-slate-300">
-                        {displayEmail}
-                      </td>
-                      <td className="py-2.5 pr-4">{labelPerfil(u.perfil)}</td>
-                      <td className="py-2.5 pr-4">
-                        <span
-                          className={
-                            u.ativo
-                              ? 'text-emerald-700 dark:text-[#E4FE43] font-medium'
-                              : 'text-slate-400'
-                          }
-                        >
-                          {u.ativo ? 'Ativo' : 'Inativo'}
-                        </span>
-                        {u.primeiro_acesso && u.ativo && (
-                          <div className="text-[11px] text-amber-700 dark:text-amber-400 font-medium mt-0.5">
-                            1º acesso pendente
-                          </div>
-                        )}
-                      </td>
-                      <td className="py-2.5 text-right whitespace-nowrap space-x-3">
-                        {isConfirming ? (
-                          <span className="inline-flex items-center gap-2">
-                            <span className="text-[11px] text-red-700 dark:text-red-300 font-medium">
-                              Excluir acesso e manter registros?
-                            </span>
-                            <button
-                              type="button"
-                              disabled={deletingId === u.id}
-                              onClick={() => void handleDeleteUser(u.id, u.funcionario_nome)}
-                              className="px-2 py-1 rounded-md bg-red-700 hover:bg-red-800 text-white text-[11px] font-semibold disabled:opacity-50 cursor-pointer"
-                            >
-                              {deletingId === u.id ? 'Excluindo...' : 'Confirmar'}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setConfirmingDeleteId(null)}
-                              className="text-[11px] font-medium text-slate-500 hover:text-slate-800 dark:hover:text-white cursor-pointer"
-                            >
-                              Cancelar
-                            </button>
+              {usuariosAtivos.map((u) => {
+                const displayEmail = u.email || u.login;
+                const hasRealEmail = Boolean(
+                  displayEmail && displayEmail.includes('@') && !displayEmail.endsWith('.local')
+                );
+                const isSelf = u.id === currentUserId;
+                const isConfirming = confirmingDeleteId === u.id;
+                return (
+                  <tr key={u.id}>
+                    <td className="py-2.5 pr-4 font-medium">{u.funcionario_nome}</td>
+                    <td className="py-2.5 pr-4 font-mono text-slate-600 dark:text-slate-300">
+                      {displayEmail}
+                    </td>
+                    <td className="py-2.5 pr-4">{labelPerfil(u.perfil)}</td>
+                    <td className="py-2.5 pr-4">
+                      <span
+                        className={
+                          u.ativo
+                            ? 'text-emerald-700 dark:text-[#E4FE43] font-medium'
+                            : 'text-slate-400'
+                        }
+                      >
+                        {u.ativo ? 'Ativo' : 'Inativo'}
+                      </span>
+                      {u.primeiro_acesso && u.ativo && (
+                        <div className="text-[11px] text-amber-700 dark:text-amber-400 font-medium mt-0.5">
+                          1º acesso pendente
+                        </div>
+                      )}
+                    </td>
+                    <td className="py-2.5 text-right whitespace-nowrap space-x-3">
+                      {isConfirming ? (
+                        <span className="inline-flex items-center gap-2">
+                          <span className="text-[11px] text-red-700 dark:text-red-300 font-medium">
+                            Excluir conta permanentemente?
                           </span>
-                        ) : (
-                          <>
-                            {hasRealEmail && (
-                              <button
-                                type="button"
-                                disabled={sendingResetId === u.id}
-                                onClick={() => void handleSendReset(u.id)}
-                                className="inline-flex items-center gap-1 text-xs font-medium text-slate-700 dark:text-slate-300 hover:text-[#4E3596] dark:hover:text-[#E4FE43] hover:underline disabled:opacity-50 cursor-pointer"
-                              >
-                                <Mail className="w-3.5 h-3.5" />
-                                <span>
-                                  {sendingResetId === u.id ? 'Enviando...' : 'Enviar link de senha'}
-                                </span>
-                              </button>
-                            )}
+                          <button
+                            type="button"
+                            disabled={deletingId === u.id}
+                            onClick={() => void handleDeleteUser(u.id, u.funcionario_nome)}
+                            className="px-2 py-1 rounded-md bg-red-700 hover:bg-red-800 text-white text-[11px] font-semibold disabled:opacity-50 cursor-pointer"
+                          >
+                            {deletingId === u.id ? 'Excluindo...' : 'Confirmar'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmingDeleteId(null)}
+                            className="text-[11px] font-medium text-slate-500 hover:text-slate-800 dark:hover:text-white cursor-pointer"
+                          >
+                            Cancelar
+                          </button>
+                        </span>
+                      ) : (
+                        <>
+                          {hasRealEmail && (
                             <button
                               type="button"
-                              onClick={() => void toggleAtivo(u.id, u.ativo)}
-                              className="text-xs font-medium text-[#4E3596] dark:text-[#E4FE43] hover:underline cursor-pointer"
+                              disabled={sendingResetId === u.id}
+                              onClick={() => void handleSendReset(u.id)}
+                              className="inline-flex items-center gap-1 text-xs font-medium text-slate-700 dark:text-slate-300 hover:text-[#4E3596] dark:hover:text-[#E4FE43] hover:underline disabled:opacity-50 cursor-pointer"
                             >
-                              {u.ativo ? 'Desativar' : 'Reativar'}
+                              <Mail className="w-3.5 h-3.5" />
+                              <span>
+                                {sendingResetId === u.id ? 'Enviando...' : 'Enviar link de senha'}
+                              </span>
                             </button>
-                            {!isSelf && (
-                              <button
-                                type="button"
-                                onClick={() => setConfirmingDeleteId(u.id)}
-                                className="inline-flex items-center gap-1 text-xs font-medium text-red-700 dark:text-red-400 hover:underline cursor-pointer"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                                <span>Excluir</span>
-                              </button>
-                            )}
-                          </>
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })}
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => void toggleAtivo(u.id, u.ativo)}
+                            className="text-xs font-medium text-[#4E3596] dark:text-[#E4FE43] hover:underline cursor-pointer"
+                          >
+                            {u.ativo ? 'Desativar' : 'Reativar'}
+                          </button>
+                          {!isSelf && (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmingDeleteId(u.id)}
+                              className="inline-flex items-center gap-1 text-xs font-medium text-red-700 dark:text-red-400 hover:underline cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              <span>Excluir</span>
+                            </button>
+                          )}
+                        </>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
+        </div>
+      </section>
+
+      {/* Direct Deletion of Shifts and Handovers */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <section className="bg-white dark:bg-[#1B1336] border border-[#E4E1F0] dark:border-[#2F2357] rounded-xl p-6 space-y-4">
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
+                2. Excluir turnos (abertos ou fechados)
+              </h3>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                A exclusão apaga o turno e tudo o que foi lançado dentro dele, sem volta.
+              </p>
+            </div>
+            {onNavigate && (
+              <button
+                type="button"
+                onClick={() => onNavigate('turno')}
+                className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#4E3596] dark:text-[#E4FE43] hover:underline whitespace-nowrap cursor-pointer"
+              >
+                <span>Ver todos</span>
+                <ArrowRight className="w-3 h-3" />
+              </button>
+            )}
+          </div>
+
+          <div className="divide-y divide-[#EEEBF6] dark:divide-[#281E4A] text-xs max-h-64 overflow-y-auto border-t border-[#EEEBF6] dark:border-[#281E4A]">
+            {state.turnos.length === 0 ? (
+              <div className="py-6 text-center text-slate-500 dark:text-slate-400">
+                Nenhum turno registrado.
+              </div>
+            ) : (
+              state.turnos.slice(0, 20).map((t) => (
+                <div key={t.id} className="py-2.5 flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="font-semibold text-slate-900 dark:text-white truncate">
+                      #{t.id} · {getCfgName(t.configuracao_id)} · {formatDateBR(t.data_operacao)}
+                    </div>
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                      {getUserName(t.usuario_id)} ·{' '}
+                      <span
+                        className={
+                          t.status === 'ENCERRADO'
+                            ? 'text-slate-500'
+                            : 'text-emerald-700 dark:text-emerald-400 font-semibold'
+                        }
+                      >
+                        {labelStatusTurno(t.status)}
+                      </span>
+                    </div>
+                  </div>
+                  {confirmDeleteTurnoId === t.id ? (
+                    <div className="inline-flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        disabled={deletingTurnoId === t.id}
+                        onClick={() => void handleDeleteTurno(t.id)}
+                        className="px-2.5 py-1 text-[11px] font-semibold rounded bg-red-700 hover:bg-red-800 text-white disabled:opacity-50 cursor-pointer"
+                      >
+                        {deletingTurnoId === t.id ? '...' : 'Confirmar'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteTurnoId(null)}
+                        className="px-2 py-1 text-[11px] rounded border border-[#DFDCEB] dark:border-[#372866] cursor-pointer"
+                      >
+                        Cancelar
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDeleteTurnoId(t.id)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium rounded-lg border border-red-200 dark:border-red-900/60 text-red-700 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 shrink-0 cursor-pointer"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                      <span>Excluir</span>
+                    </button>
+                  )}
+                </div>
+              ))
+            )}
+          </div>
+        </section>
+
+        <section className="bg-white dark:bg-[#1B1336] border border-[#E4E1F0] dark:border-[#2F2357] rounded-xl p-6 space-y-4">
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
+                3. Excluir passagens de serviço
+              </h3>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                Remova definitivamente qualquer passagem registrada (aguardando ou confirmada).
+              </p>
+            </div>
+            {onNavigate && (
+              <button
+                type="button"
+                onClick={() => onNavigate('passagem')}
+                className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#4E3596] dark:text-[#E4FE43] hover:underline whitespace-nowrap cursor-pointer"
+              >
+                <span>Ver todas</span>
+                <ArrowRight className="w-3 h-3" />
+              </button>
+            )}
+          </div>
+
+          <div className="divide-y divide-[#EEEBF6] dark:divide-[#281E4A] text-xs max-h-64 overflow-y-auto border-t border-[#EEEBF6] dark:border-[#281E4A]">
+            {state.passagens_servico.length === 0 ? (
+              <div className="py-6 text-center text-slate-500 dark:text-slate-400">
+                Nenhuma passagem registrada.
+              </div>
+            ) : (
+              state.passagens_servico.slice(0, 20).map((p) => (
+                <div key={p.id} className="py-2.5 flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="font-semibold text-slate-900 dark:text-white truncate">
+                      Passagem #{p.id} · Turno #{p.turno_id}
+                    </div>
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                      {getUserName(p.entregue_por)} · {labelStatusPassagem(p.status)}
+                    </div>
+                  </div>
+                  {confirmDeletePassId === p.id ? (
+                    <div className="inline-flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        disabled={deletingPassId === p.id}
+                        onClick={() => void handleDeletePassagem(p.id)}
+                        className="px-2.5 py-1 text-[11px] font-semibold rounded bg-red-700 hover:bg-red-800 text-white disabled:opacity-50 cursor-pointer"
+                      >
+                        {deletingPassId === p.id ? '...' : 'Confirmar'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeletePassId(null)}
+                        className="px-2 py-1 text-[11px] rounded border border-[#DFDCEB] dark:border-[#372866] cursor-pointer"
+                      >
+                        Cancelar
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDeletePassId(p.id)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium rounded-lg border border-red-200 dark:border-red-900/60 text-red-700 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 shrink-0 cursor-pointer"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                      <span>Excluir</span>
+                    </button>
+                  )}
+                </div>
+              ))
+            )}
+          </div>
+        </section>
+      </div>
+
+      {/* Plans Management */}
+      <section className="bg-white dark:bg-[#1B1336] border border-[#E4E1F0] dark:border-[#2F2357] rounded-xl p-6 space-y-5">
+        <div>
+          <h2 className="text-base font-semibold text-slate-900 dark:text-white">
+            4. Planos padrão da academia (Caixa)
+          </h2>
+          <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+            Cadastre os planos que aparecem na lista ao registrar uma venda no Caixa. Se informar um
+            valor sugerido, ele já é preenchido automaticamente.
+          </p>
+        </div>
+
+        <form onSubmit={handleAddPlano} className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+          <input
+            type="text"
+            required
+            minLength={2}
+            placeholder="Nome do plano (ex.: Mensal Black)"
+            value={novoPlanoNome}
+            onChange={(e) => setNovoPlanoNome(e.target.value)}
+            className="sm:col-span-2 px-3 py-2 text-xs rounded-lg border border-[#DFDCEB] dark:border-[#372866] bg-white dark:bg-[#140E2A]"
+          />
+          <input
+            type="text"
+            inputMode="decimal"
+            placeholder="Valor sugerido R$ (opcional)"
+            value={novoPlanoValor}
+            onChange={(e) => setNovoPlanoValor(e.target.value)}
+            className="px-3 py-2 text-xs font-mono rounded-lg border border-[#DFDCEB] dark:border-[#372866] bg-white dark:bg-[#140E2A]"
+          />
+          <button
+            type="submit"
+            disabled={busyPlano}
+            className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg bg-[#362569] hover:bg-[#2A1C54] dark:bg-[#E4FE43] dark:hover:bg-[#d5f132] text-white dark:text-[#1D123D] disabled:opacity-50 cursor-pointer"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            <span>{busyPlano ? 'Adicionando...' : 'Adicionar plano'}</span>
+          </button>
+        </form>
+
+        <div className="divide-y divide-[#EEEBF6] dark:divide-[#281E4A] border-t border-[#EEEBF6] dark:border-[#281E4A]">
+          {(state.planos || []).length === 0 ? (
+            <div className="py-6 text-center text-xs text-slate-500">
+              Nenhum plano cadastrado. Adicione um plano acima.
+            </div>
+          ) : (
+            (state.planos || []).map((pl) => (
+              <div key={pl.id} className="py-2.5 flex items-center justify-between gap-4 text-xs">
+                <div>
+                  <span className="font-semibold text-slate-900 dark:text-white">{pl.nome}</span>
+                  <span className="ml-2 font-mono text-slate-500 dark:text-slate-400">
+                    {pl.valor_padrao !== null ? formatBRL(pl.valor_padrao) : 'Valor livre'}
+                  </span>
+                </div>
+                {confirmDeletePlanoId === pl.id ? (
+                  <div className="inline-flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={deletingPlanoId === pl.id}
+                      onClick={() => void handleDeletePlano(pl.id)}
+                      className="px-2.5 py-1 text-[11px] font-semibold rounded bg-red-700 hover:bg-red-800 text-white disabled:opacity-50 cursor-pointer"
+                    >
+                      {deletingPlanoId === pl.id ? '...' : 'Confirmar'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDeletePlanoId(null)}
+                      className="px-2.5 py-1 text-[11px] font-medium rounded border border-[#DFDCEB] dark:border-[#372866] cursor-pointer"
+                    >
+                      Cancelar
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDeletePlanoId(pl.id)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium rounded border border-red-200 dark:border-red-900/60 text-red-700 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 cursor-pointer"
+                  >
+                    <Trash2 className="w-3 h-3" />
+                    <span>Excluir</span>
+                  </button>
+                )}
+              </div>
+            ))
+          )}
         </div>
       </section>
 
@@ -446,7 +856,7 @@ export function AdminView({ state, currentUserId, onRefresh, onNotify }: AdminVi
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <section className="bg-white dark:bg-[#1B1336] border border-[#E4E1F0] dark:border-[#2F2357] rounded-xl p-6 space-y-4">
           <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
-            Horários de turnos
+            5. Horários de turnos
           </h3>
           <form onSubmit={handleAddTurnoConfig} className="grid grid-cols-3 gap-2">
             <input
@@ -492,7 +902,7 @@ export function AdminView({ state, currentUserId, onRefresh, onNotify }: AdminVi
 
         <section className="bg-white dark:bg-[#1B1336] border border-[#E4E1F0] dark:border-[#2F2357] rounded-xl p-6 space-y-4">
           <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
-            Itens do checklist
+            6. Itens do checklist
           </h3>
           <form onSubmit={handleAddChecklistItem} className="flex gap-2">
             <input
@@ -529,221 +939,113 @@ export function AdminView({ state, currentUserId, onRefresh, onNotify }: AdminVi
         </section>
       </div>
 
-      {/* Backups & System Config */}
-      <section className="bg-white dark:bg-[#1B1336] border border-[#E4E1F0] dark:border-[#2F2357] rounded-xl p-6 space-y-5">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div>
-            <h2 className="text-base font-semibold text-slate-900 dark:text-white">
-              Backups, integridade e esquema PostgreSQL/Supabase
-            </h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-              Cópias locais com checksum SHA-256 e política de retenção automática.
-            </p>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            <button
-              type="button"
-              onClick={() =>
-                void downloadAuthorizedFile('/api/admin/schema-sql', '0001_initial_schema.sql')
-              }
-              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-[#DFDCEB] dark:border-[#372866] hover:bg-[#F7F5FC] dark:hover:bg-[#261B4B] cursor-pointer"
-            >
-              <Database className="w-3.5 h-3.5" />
-              <span>Baixar SQL Supabase</span>
-            </button>
-            <button
-              type="button"
-              disabled={busyBackup}
-              onClick={() => void handleCreateBackup()}
-              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg bg-[#362569] hover:bg-[#2A1C54] dark:bg-[#E4FE43] dark:hover:bg-[#d5f132] text-white dark:text-[#1D123D] disabled:opacity-50 cursor-pointer"
-            >
-              <RefreshCw className="w-3.5 h-3.5" />
-              <span>{busyBackup ? 'Gerando...' : 'Criar backup agora'}</span>
-            </button>
-          </div>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
-          <div>
-            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-              Nome do estabelecimento
-            </label>
-            <input
-              type="text"
-              value={estabelecimento}
-              onChange={(e) => setEstabelecimento(e.target.value)}
-              className="w-full px-3 py-2 text-xs rounded-lg border border-[#DFDCEB] dark:border-[#372866] bg-white dark:bg-[#140E2A]"
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-              Retenção de backups (dias)
-            </label>
-            <input
-              type="number"
-              min={1}
-              max={365}
-              value={retencaoDias}
-              onChange={(e) => setRetencaoDias(e.target.value)}
-              className="w-full px-3 py-2 text-xs font-mono rounded-lg border border-[#DFDCEB] dark:border-[#372866] bg-white dark:bg-[#140E2A]"
-            />
-          </div>
-          <button
-            type="button"
-            onClick={() => void handleSaveSystemConfig()}
-            className="px-4 py-2 text-xs font-semibold rounded-lg border border-[#DFDCEB] dark:border-[#372866] hover:bg-[#F7F5FC] dark:hover:bg-[#261B4B] cursor-pointer"
-          >
-            Salvar configurações
-          </button>
-        </div>
-
-        <div className="overflow-x-auto border-t border-[#EEEBF6] dark:border-[#281E4A] pt-2">
-          <table className="w-full text-xs">
-            <thead className="text-slate-500 dark:text-slate-400">
-              <tr>
-                <th className="text-left font-medium py-2 pr-4">Arquivo</th>
-                <th className="text-left font-medium py-2 pr-4">Origem</th>
-                <th className="text-left font-medium py-2 pr-4">Criado em</th>
-                <th className="text-right font-medium py-2 pr-4">Tamanho</th>
-                <th className="text-right font-medium py-2">Ações</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[#EEEBF6] dark:divide-[#281E4A]">
-              {state.backups.length === 0 ? (
-                <tr>
-                  <td colSpan={5} className="text-center py-6 text-slate-500">
-                    Nenhum backup registrado ainda.
-                  </td>
-                </tr>
-              ) : (
-                state.backups.map((b) => (
-                  <tr key={b.id}>
-                    <td className="py-2.5 pr-4 font-mono">{b.arquivo}</td>
-                    <td className="py-2.5 pr-4">{b.origem === 'MANUAL' ? 'Manual' : 'Automático'}</td>
-                    <td className="py-2.5 pr-4 font-mono text-slate-500">
-                      {formatDateTimeBR(b.criado_em)}
-                    </td>
-                    <td className="py-2.5 pr-4 text-right font-mono tabular-nums">
-                      {(b.tamanho_bytes / 1024).toFixed(1)} KB
-                    </td>
-                    <td className="py-2.5 text-right whitespace-nowrap space-x-3">
-                      <button
-                        type="button"
-                        onClick={() => void handleVerifyBackup(b.arquivo)}
-                        className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400 hover:underline cursor-pointer"
-                      >
-                        <ShieldCheck className="w-3.5 h-3.5" />
-                        <span>Verificar</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          void downloadAuthorizedFile(
-                            `/api/admin/backups/download?arquivo=${encodeURIComponent(b.arquivo)}`,
-                            b.arquivo.split('/').pop() || b.arquivo
-                          )
-                        }
-                        className="inline-flex items-center gap-1 text-[#4E3596] dark:text-[#E4FE43] hover:underline cursor-pointer"
-                      >
-                        <Download className="w-3.5 h-3.5" />
-                        <span>Baixar</span>
-                      </button>
-                    </td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
-      </section>
-
-      {/* Plans Management */}
-      <section className="bg-white dark:bg-[#1B1336] border border-[#E4E1F0] dark:border-[#2F2357] rounded-xl p-6 space-y-5">
-        <div>
-          <h2 className="text-base font-semibold text-slate-900 dark:text-white">
-            Planos padrão da academia (Caixa)
-          </h2>
-          <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-            Cadastre os planos que aparecerão automaticamente na lista ao registrar uma venda de plano no Caixa.
-            Se informar um valor sugerido, ele já é preenchido automaticamente (podendo ser ajustado se houver desconto).
-          </p>
-        </div>
-
-        <form onSubmit={handleAddPlano} className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+      {/* Simple Academy Name */}
+      <section className="bg-white dark:bg-[#1B1336] border border-[#E4E1F0] dark:border-[#2F2357] rounded-xl p-6">
+        <h3 className="text-sm font-semibold text-slate-900 dark:text-white mb-3">
+          7. Nome exibido no sistema
+        </h3>
+        <form onSubmit={handleSaveAcademyName} className="flex flex-col sm:flex-row gap-3">
           <input
             type="text"
             required
             minLength={2}
-            placeholder="Nome do plano (ex.: Mensal Black)"
-            value={novoPlanoNome}
-            onChange={(e) => setNovoPlanoNome(e.target.value)}
-            className="sm:col-span-2 px-3 py-2 text-xs rounded-lg border border-[#DFDCEB] dark:border-[#372866] bg-white dark:bg-[#140E2A]"
-          />
-          <input
-            type="text"
-            inputMode="decimal"
-            placeholder="Valor sugerido R$ (opcional)"
-            value={novoPlanoValor}
-            onChange={(e) => setNovoPlanoValor(e.target.value)}
-            className="px-3 py-2 text-xs font-mono rounded-lg border border-[#DFDCEB] dark:border-[#372866] bg-white dark:bg-[#140E2A]"
+            value={estabelecimento}
+            onChange={(e) => setEstabelecimento(e.target.value)}
+            className="flex-1 px-3 py-2 text-xs rounded-lg border border-[#DFDCEB] dark:border-[#372866] bg-white dark:bg-[#140E2A]"
           />
           <button
             type="submit"
-            disabled={busyPlano}
-            className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg bg-[#362569] hover:bg-[#2A1C54] dark:bg-[#E4FE43] dark:hover:bg-[#d5f132] text-white dark:text-[#1D123D] disabled:opacity-50 cursor-pointer"
+            disabled={savingName}
+            className="px-5 py-2 text-xs font-semibold rounded-lg bg-[#362569] hover:bg-[#2A1C54] dark:bg-[#E4FE43] dark:hover:bg-[#d5f132] text-white dark:text-[#1D123D] disabled:opacity-50 cursor-pointer"
           >
-            <Plus className="w-3.5 h-3.5" />
-            <span>{busyPlano ? 'Adicionando...' : 'Adicionar plano'}</span>
+            {savingName ? 'Salvando...' : 'Salvar nome'}
           </button>
         </form>
-
-        <div className="divide-y divide-[#EEEBF6] dark:divide-[#281E4A] border-t border-[#EEEBF6] dark:border-[#281E4A]">
-          {(state.planos || []).length === 0 ? (
-            <div className="py-6 text-center text-xs text-slate-500">
-              Nenhum plano cadastrado. Adicione um plano acima para aparecer no Caixa.
-            </div>
-          ) : (
-            (state.planos || []).map((pl) => (
-              <div key={pl.id} className="py-2.5 flex items-center justify-between gap-4 text-xs">
-                <div>
-                  <span className="font-semibold text-slate-900 dark:text-white">{pl.nome}</span>
-                  <span className="ml-2 font-mono text-slate-500 dark:text-slate-400">
-                    {pl.valor_padrao !== null ? formatBRL(pl.valor_padrao) : 'Valor livre'}
-                  </span>
-                </div>
-                {confirmDeletePlanoId === pl.id ? (
-                  <div className="inline-flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      disabled={deletingPlanoId === pl.id}
-                      onClick={() => void handleDeletePlano(pl.id)}
-                      className="px-2.5 py-1 text-[11px] font-semibold rounded bg-red-700 hover:bg-red-800 text-white disabled:opacity-50 cursor-pointer"
-                    >
-                      {deletingPlanoId === pl.id ? '...' : 'Confirmar'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setConfirmDeletePlanoId(null)}
-                      className="px-2.5 py-1 text-[11px] font-medium rounded border border-[#DFDCEB] dark:border-[#372866] cursor-pointer"
-                    >
-                      Cancelar
-                    </button>
-                  </div>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => setConfirmDeletePlanoId(pl.id)}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium rounded border border-red-200 dark:border-red-900/60 text-red-700 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 cursor-pointer"
-                  >
-                    <Trash2 className="w-3 h-3" />
-                    <span>Excluir</span>
-                  </button>
-                )}
-              </div>
-            ))
-          )}
-        </div>
       </section>
+
+      {/* Danger Zone: Clear all records keeping users */}
+      <section className="bg-red-50/70 dark:bg-red-950/25 border-2 border-red-300 dark:border-red-900/70 rounded-xl p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="space-y-1">
+          <h3 className="text-sm font-bold text-red-800 dark:text-red-300">
+            Zerar todos os registros (mantendo as contas de usuários)
+          </h3>
+          <p className="text-xs text-red-700/90 dark:text-red-200/80 max-w-2xl">
+            Apaga definitivamente todos os turnos, passagens, lançamentos de caixa, vendas,
+            checklists, ocorrências, fotos, pendências e histórico ({totalRegistros} registro(s) no
+            momento). As contas de usuários, horários de turnos, itens do checklist e planos são
+            mantidos intactos.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => {
+            setWipeError(null);
+            setWipeInput('');
+            setWipeModalOpen(true);
+          }}
+          className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 text-xs font-bold rounded-lg bg-red-700 hover:bg-red-800 text-white whitespace-nowrap shrink-0 cursor-pointer"
+        >
+          <Trash2 className="w-4 h-4" />
+          <span>Limpar tudo</span>
+        </button>
+      </section>
+
+      {wipeModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50">
+          <div className="bg-white dark:bg-[#1B1336] border border-red-300 dark:border-red-900 rounded-xl max-w-md w-full p-6 space-y-4">
+            <h3 className="text-base font-bold text-red-700 dark:text-red-400">
+              Confirmar limpeza total dos registros
+            </h3>
+            <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+              Esta ação <strong>não pode ser desfeita</strong>. Todos os turnos, passagens,
+              movimentações de caixa, checklists, ocorrências, anexos e atividades serão apagados
+              definitivamente. Todas as <strong>contas de usuários</strong> continuarão funcionando
+              normalmente.
+            </p>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 dark:text-slate-200 mb-1.5">
+                Para confirmar, digite <strong>LIMPAR</strong> abaixo:
+              </label>
+              <input
+                type="text"
+                autoFocus
+                value={wipeInput}
+                onChange={(e) => setWipeInput(e.target.value)}
+                placeholder="LIMPAR"
+                className="w-full px-3 py-2 text-sm font-mono rounded-lg border border-red-300 dark:border-red-800 bg-white dark:bg-[#140E2A] focus:outline-none focus:ring-2 focus:ring-red-500/30"
+              />
+            </div>
+            {wipeError && (
+              <div className="p-3 rounded-lg bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900/60 text-xs text-red-700 dark:text-red-300">
+                {wipeError}
+              </div>
+            )}
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                disabled={wiping}
+                onClick={() => {
+                  setWipeModalOpen(false);
+                  setWipeError(null);
+                  setWipeInput('');
+                }}
+                className="px-4 py-2 text-xs font-medium rounded-lg border border-[#DFDCEB] dark:border-[#372866] hover:bg-[#F7F5FC] dark:hover:bg-[#261B4B] cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={wiping || wipeInput.trim().toUpperCase() !== 'LIMPAR'}
+                onClick={() => void handleWipeAllRecords()}
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold rounded-lg bg-red-700 hover:bg-red-800 text-white disabled:opacity-50 cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>{wiping ? 'Apagando tudo...' : 'Apagar todos os registros'}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

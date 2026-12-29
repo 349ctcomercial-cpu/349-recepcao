@@ -562,7 +562,7 @@ export default function App() {
     >
       {!state ? (
         <div className="py-16 text-center text-sm text-slate-500 dark:text-slate-400">
-          Carregando dados do Supabase...
+          Carregando informações da academia...
         </div>
       ) : (
         <>
@@ -635,6 +635,7 @@ export default function App() {
               currentUserId={session.usuario.id}
               onRefresh={refreshState}
               onNotify={notify}
+              onNavigate={setRoute}
             />
           )}
         </>

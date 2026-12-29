@@ -1,5 +1,4 @@
 import crypto from 'node:crypto';
-import fs from 'node:fs';
 import path from 'node:path';
 import express from 'express';
 import { z } from 'zod';
@@ -545,14 +544,13 @@ export function createApiApp(options?: {
         req.auth!.usuario.perfil === 'GERENCIA';
 
       let auditoria: unknown[] = [];
-      let backups: unknown[] = [];
       if (isPriv) {
-        const [audRes, bkpRes] = await Promise.all([
-          sb.from('auditoria').select('*').order('id', { ascending: false }).limit(500),
-          sb.from('backups').select('*').order('id', { ascending: false }).limit(100),
-        ]);
+        const audRes = await sb
+          .from('auditoria')
+          .select('*')
+          .order('id', { ascending: false })
+          .limit(500);
         auditoria = audRes.data || [];
-        backups = bkpRes.data || [];
       }
 
       const funcMap = new Map((funcRes.data || []).map((f) => [f.id, f.nome]));
@@ -674,7 +672,7 @@ export function createApiApp(options?: {
         passagens_servico: passRes.data || [],
         pendencias: pendRes.data || [],
         auditoria,
-        backups,
+        backups: [],
         configuracoes_sistema: configSistema,
         planos: parsePlanosConfig(configSistema.planos_academia),
         turnos_participantes: parseParticipantesConfig(configSistema.turnos_participantes),
@@ -2298,7 +2296,6 @@ export function createApiApp(options?: {
     try {
       const schema = z.object({
         estabelecimento: z.string().trim().min(2).max(120).optional(),
-        backup_retencao_dias: z.string().regex(/^\d{1,3}$/).optional(),
       });
       const data = schema.parse(req.body);
       const sb = getSupabaseAdmin();
@@ -2408,112 +2405,64 @@ export function createApiApp(options?: {
     }
   });
 
-  app.post('/api/admin/backups', requireAuth, requireRole('ADMINISTRADOR'), async (req: AuthRequest, res) => {
+  app.post('/api/admin/limpar-registros', requireAuth, requireRole('ADMINISTRADOR'), async (req: AuthRequest, res) => {
     try {
-      const sb = getSupabaseAdmin();
-      const tables = [
-        'funcionarios',
-        'usuarios',
-        'configuracoes_turnos',
-        'turnos',
-        'itens_checklist',
-        'registros_checklist',
-        'movimentacoes_financeiras',
-        'vendas_planos',
-        'ocorrencias',
-        'anexos',
-        'passagens_servico',
-        'pendencias',
-        'configuracoes_sistema',
-      ];
-      const snapshot: Record<string, unknown> = {};
-      for (const tbl of tables) {
-        const { data } = await sb.from(tbl).select('*');
-        snapshot[tbl] = data || [];
+      const schema = z.object({
+        confirmacao: z.string().trim(),
+      });
+      const data = schema.parse(req.body || {});
+      if (data.confirmacao.toUpperCase() !== 'LIMPAR') {
+        throw new Error('BAD_REQUEST: Digite LIMPAR para confirmar a exclusão total dos registros.');
       }
-      const payload = Buffer.from(
-        JSON.stringify({ gerado_em: new Date().toISOString(), dados: snapshot }, null, 2),
-        'utf-8'
-      );
-      const sha256 = crypto.createHash('sha256').update(payload).digest('hex');
-      const fileName = `backups/backup_manual_${new Date().toISOString().replace(/[:.]/g, '-')}.json`;
 
-      const { error: upErr } = await sb.storage
-        .from(STORAGE_BUCKET)
-        .upload(fileName, payload, { contentType: 'application/json', upsert: false });
-      if (upErr) throw new Error(`Erro ao salvar backup no Storage: ${upErr.message}`);
+      const sb = getSupabaseAdmin();
 
-      const { data: meta, error: mErr } = await sb
-        .from('backups')
-        .insert({
-          arquivo: fileName,
-          tamanho_bytes: payload.length,
-          sha256,
-          verificado: true,
-          origem: 'MANUAL',
-        })
-        .select('*')
-        .single();
-      if (mErr) throw mapPgError(mErr, 'Erro ao registrar backup');
+      const { data: anexos } = await sb.from('anexos').select('caminho');
+      const anexoPaths = (anexos || []).map((a) => String(a.caminho)).filter(Boolean);
+      const { data: oldBackups } = await sb.from('backups').select('arquivo');
+      const backupPaths = (oldBackups || []).map((b) => String(b.arquivo)).filter(Boolean);
 
-      await broadcastSync('admin:backups');
-      res.status(201).json(meta);
+      const rpcRes = await sb.rpc('admin_limpar_todos_registros');
+      if (rpcRes.error) {
+        if (!isMissingRpc(rpcRes.error)) {
+          throw mapPgError(rpcRes.error, 'Erro ao limpar registros');
+        }
+        const deleteOrder = [
+          'anexos',
+          'ocorrencias',
+          'vendas_planos',
+          'movimentacoes_financeiras',
+          'registros_checklist',
+          'pendencias',
+          'passagens_servico',
+          'turnos',
+          'backups',
+          'auditoria',
+        ];
+        for (const tbl of deleteOrder) {
+          const { error: delErr } = await sb.from(tbl).delete().neq('id', -1);
+          if (delErr) {
+            if (isProtectedTriggerErr(delErr)) {
+              throw new Error(
+                'CONFLICT: Existem registros encerrados protegidos. Peça ao suporte para rodar a atualização de liberação de limpeza uma única vez.'
+              );
+            }
+            throw mapPgError(delErr, `Erro ao limpar ${tbl}`);
+          }
+        }
+        await sb.from('configuracoes_sistema').delete().eq('chave', 'turnos_participantes');
+      }
+
+      const allFiles = [...anexoPaths, ...backupPaths];
+      if (allFiles.length > 0) {
+        await sb.storage.from(STORAGE_BUCKET).remove(allFiles).catch(() => undefined);
+      }
+
+      await broadcastSync('sistema:limpo');
+      res.json({ ok: true, resultado: rpcRes.data || null });
     } catch (err) {
       handleError(res, err);
     }
-  });
-
-  app.get('/api/admin/backups/download', requireAuth, requireRole('ADMINISTRADOR'), async (req, res) => {
-    try {
-      const raw = String(req.query.arquivo || '');
-      const safeName = raw.replace(/\.\./g, '').replace(/^\/+/, '');
-      if (!safeName.startsWith('backups/')) {
-        res.status(400).json({ error: 'Caminho de backup inválido.' });
-        return;
-      }
-      const sb = getSupabaseAdmin();
-      const { data: blob, error } = await sb.storage.from(STORAGE_BUCKET).download(safeName);
-      if (error || !blob) {
-        res.status(404).json({ error: 'Backup não encontrado no Storage.' });
-        return;
-      }
-      res.setHeader('Content-Type', 'application/json');
-      res.setHeader('Content-Disposition', `attachment; filename="${path.basename(safeName)}"`);
-      res.send(Buffer.from(await blob.arrayBuffer()));
-    } catch (err) {
-      handleError(res, err);
-    }
-  });
-
-  app.get('/api/admin/backups/verificar', requireAuth, requireRole('ADMINISTRADOR'), async (req, res) => {
-    try {
-      const raw = String(req.query.arquivo || '');
-      const safeName = raw.replace(/\.\./g, '').replace(/^\/+/, '');
-      if (!safeName.startsWith('backups/')) {
-        res.status(400).json({ error: 'Caminho de backup inválido.' });
-        return;
-      }
-      const sb = getSupabaseAdmin();
-      const { data: blob, error } = await sb.storage.from(STORAGE_BUCKET).download(safeName);
-      if (error || !blob) {
-        res.status(404).json({ error: 'Backup não encontrado.' });
-        return;
-      }
-      const actual = crypto.createHash('sha256').update(Buffer.from(await blob.arrayBuffer())).digest('hex');
-      const { data: meta } = await sb.from('backups').select('sha256').eq('arquivo', safeName).maybeSingle();
-      res.json({ arquivo: safeName, integro: meta ? meta.sha256 === actual : true, sha256: actual });
-    } catch (err) {
-      handleError(res, err);
-    }
-  });
-
-  app.get('/api/admin/schema-sql', requireAuth, requireRole('ADMINISTRADOR'), (_req, res) => {
-    const sqlPath = path.resolve(process.cwd(), 'supabase/migrations/0001_initial_schema.sql');
-    if (!fs.existsSync(sqlPath)) {
-      res.status(404).json({ error: 'Arquivo SQL não encontrado.' });
-      return;
-    }
-    res.type('text/plain; charset=utf-8').send(fs.readFileSync(sqlPath, 'utf-8'));
   });
 
   app.use('/api', (_req, res) => {

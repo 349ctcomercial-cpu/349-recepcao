@@ -56,7 +56,7 @@ const NAV_ITEMS: Array<{
   { id: 'relatorios', label: 'Relatórios', icon: FileBarChart2 },
   {
     id: 'auditoria',
-    label: 'Auditoria',
+    label: 'Atividades',
     icon: ShieldAlert,
     roles: ['ADMINISTRADOR', 'GERENCIA'],
   },
@@ -77,8 +77,8 @@ const ROUTE_TITLES: Record<ViewRoute, string> = {
   passagem: 'Passagem de serviço',
   historico: 'Histórico e pesquisa',
   relatorios: 'Relatórios e documentos',
-  auditoria: 'Auditoria de operações',
-  admin: 'Administração e backups',
+  auditoria: 'Histórico de atividades',
+  admin: 'Administração',
 };
 
 export function AppShell({
