@@ -91,7 +91,7 @@ export function RelatoriosView({ state, onNotify }: RelatoriosViewProps) {
 
   return (
     <div className="space-y-6 print-full">
-      <section className="no-print bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl p-6">
+      <section className="no-print bg-white dark:bg-[#1B1336] border border-[#E4E1F0] dark:border-[#2F2357] rounded-xl p-6">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-5">
           <div>
             <h2 className="text-base font-semibold text-slate-900 dark:text-white">
@@ -105,7 +105,7 @@ export function RelatoriosView({ state, onNotify }: RelatoriosViewProps) {
           <button
             type="button"
             onClick={() => window.print()}
-            className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer self-start"
+            className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium rounded-lg border border-[#DFDCEB] dark:border-[#372866] hover:bg-[#F7F5FC] dark:hover:bg-[#261B4B] cursor-pointer self-start"
           >
             <Printer className="w-3.5 h-3.5" />
             <span>Imprimir página</span>
@@ -121,7 +121,7 @@ export function RelatoriosView({ state, onNotify }: RelatoriosViewProps) {
               type="date"
               value={dataInicio}
               onChange={(e) => setDataInicio(e.target.value)}
-              className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+              className="w-full px-3 py-2 text-xs rounded-lg border border-[#DFDCEB] dark:border-[#372866] bg-white dark:bg-[#140E2A]"
             />
           </div>
           <div>
@@ -132,7 +132,7 @@ export function RelatoriosView({ state, onNotify }: RelatoriosViewProps) {
               type="date"
               value={dataFim}
               onChange={(e) => setDataFim(e.target.value)}
-              className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+              className="w-full px-3 py-2 text-xs rounded-lg border border-[#DFDCEB] dark:border-[#372866] bg-white dark:bg-[#140E2A]"
             />
           </div>
           <div>
@@ -142,7 +142,7 @@ export function RelatoriosView({ state, onNotify }: RelatoriosViewProps) {
             <select
               value={turnoId}
               onChange={(e) => setTurnoId(e.target.value)}
-              className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+              className="w-full px-3 py-2 text-xs rounded-lg border border-[#DFDCEB] dark:border-[#372866] bg-white dark:bg-[#140E2A]"
             >
               <option value="">Todos os turnos do período</option>
               {state.turnos.map((t) => (
@@ -159,7 +159,7 @@ export function RelatoriosView({ state, onNotify }: RelatoriosViewProps) {
         {CATALOGO_RELATORIOS.map((rel) => (
           <div
             key={rel.id}
-            className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl p-5 flex flex-col justify-between gap-4"
+            className="bg-white dark:bg-[#1B1336] border border-[#E4E1F0] dark:border-[#2F2357] rounded-xl p-5 flex flex-col justify-between gap-4"
           >
             <div>
               <h3 className="text-sm font-semibold text-slate-900 dark:text-white">{rel.titulo}</h3>
@@ -169,7 +169,7 @@ export function RelatoriosView({ state, onNotify }: RelatoriosViewProps) {
               <button
                 type="button"
                 onClick={() => handlePdf(rel.id)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-[#0F172A] hover:bg-slate-800 dark:bg-blue-600 dark:hover:bg-blue-500 text-white cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-[#362569] hover:bg-[#2A1C54] dark:bg-[#E4FE43] dark:hover:bg-[#d5f132] text-white dark:text-[#1D123D] cursor-pointer"
               >
                 <FileText className="w-3.5 h-3.5" />
                 <span>PDF</span>
@@ -178,7 +178,7 @@ export function RelatoriosView({ state, onNotify }: RelatoriosViewProps) {
                 type="button"
                 disabled={exporting === rel.id}
                 onClick={() => void handleExcel(rel.id)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-50 cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-[#DFDCEB] dark:border-[#372866] hover:bg-[#F7F5FC] dark:hover:bg-[#261B4B] disabled:opacity-50 cursor-pointer"
               >
                 <FileSpreadsheet className="w-3.5 h-3.5" />
                 <span>{exporting === rel.id ? 'Exportando...' : 'Excel (.xlsx)'}</span>

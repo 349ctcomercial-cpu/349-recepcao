@@ -107,7 +107,7 @@ export function HistoricoView({ state }: HistoricoViewProps) {
   return (
     <div className="space-y-6">
       {/* Filters */}
-      <section className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl p-5">
+      <section className="bg-white dark:bg-[#1B1336] border border-[#E4E1F0] dark:border-[#2F2357] rounded-xl p-5">
         <div className="grid grid-cols-1 md:grid-cols-5 gap-3">
           <div className="md:col-span-2 relative">
             <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
@@ -116,25 +116,25 @@ export function HistoricoView({ state }: HistoricoViewProps) {
               value={busca}
               onChange={(e) => setBusca(e.target.value)}
               placeholder="Buscar por turno, funcionário ou ocorrência..."
-              className="w-full pl-9 pr-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+              className="w-full pl-9 pr-3 py-2 text-xs rounded-lg border border-[#DFDCEB] dark:border-[#372866] bg-white dark:bg-[#140E2A]"
             />
           </div>
           <input
             type="date"
             value={dataInicio}
             onChange={(e) => setDataInicio(e.target.value)}
-            className="px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+            className="px-3 py-2 text-xs rounded-lg border border-[#DFDCEB] dark:border-[#372866] bg-white dark:bg-[#140E2A]"
           />
           <input
             type="date"
             value={dataFim}
             onChange={(e) => setDataFim(e.target.value)}
-            className="px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+            className="px-3 py-2 text-xs rounded-lg border border-[#DFDCEB] dark:border-[#372866] bg-white dark:bg-[#140E2A]"
           />
           <select
             value={funcId}
             onChange={(e) => setFuncId(e.target.value)}
-            className="px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+            className="px-3 py-2 text-xs rounded-lg border border-[#DFDCEB] dark:border-[#372866] bg-white dark:bg-[#140E2A]"
           >
             <option value="">Todos os funcionários</option>
             {state.usuarios.map((u) => (
@@ -162,11 +162,11 @@ export function HistoricoView({ state }: HistoricoViewProps) {
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         {/* Results List */}
-        <div className="lg:col-span-5 bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
-          <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 text-xs font-semibold">
+        <div className="lg:col-span-5 bg-white dark:bg-[#1B1336] border border-[#E4E1F0] dark:border-[#2F2357] rounded-xl overflow-hidden">
+          <div className="px-5 py-3.5 border-b border-[#E4E1F0] dark:border-[#2F2357] text-xs font-semibold">
             Turnos encontrados
           </div>
-          <div className="divide-y divide-slate-100 dark:divide-slate-800 max-h-[540px] overflow-y-auto">
+          <div className="divide-y divide-[#EEEBF6] dark:divide-[#281E4A] max-h-[540px] overflow-y-auto">
             {turnosFiltrados.length === 0 ? (
               <div className="p-8 text-center text-xs text-slate-500">
                 Nenhum turno corresponde aos filtros aplicados.
@@ -181,8 +181,8 @@ export function HistoricoView({ state }: HistoricoViewProps) {
                     onClick={() => setSelectedTurnoId(t.id)}
                     className={`w-full text-left px-5 py-3.5 transition-colors cursor-pointer ${
                       active
-                        ? 'bg-blue-50/70 dark:bg-blue-950/30'
-                        : 'hover:bg-slate-50 dark:hover:bg-slate-800/40'
+                        ? 'bg-[#EFEAFA] dark:bg-[#2A1E52]/65'
+                        : 'hover:bg-[#F7F5FC] dark:hover:bg-[#261B4B]/40'
                     }`}
                   >
                     <div className="flex items-center justify-between text-xs">
@@ -215,7 +215,7 @@ export function HistoricoView({ state }: HistoricoViewProps) {
         </div>
 
         {/* Chronological Timeline */}
-        <div className="lg:col-span-7 bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl p-6">
+        <div className="lg:col-span-7 bg-white dark:bg-[#1B1336] border border-[#E4E1F0] dark:border-[#2F2357] rounded-xl p-6">
           <h3 className="text-sm font-semibold text-slate-900 dark:text-white mb-4">
             {selectedTurnoId
               ? `Linha do tempo cronológica — Turno #${selectedTurnoId}`
@@ -226,7 +226,7 @@ export function HistoricoView({ state }: HistoricoViewProps) {
               Selecione um turno à esquerda para inspecionar todos os registros cronológicos.
             </div>
           ) : (
-            <div className="divide-y divide-slate-100 dark:divide-slate-800 max-h-[500px] overflow-y-auto">
+            <div className="divide-y divide-[#EEEBF6] dark:divide-[#281E4A] max-h-[500px] overflow-y-auto">
               {timeline.map((ev, idx) => (
                 <div key={idx} className="py-3 flex flex-col sm:flex-row sm:items-start gap-2 sm:gap-4 text-xs">
                   <span className="font-mono text-slate-400 shrink-0 w-32">

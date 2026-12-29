@@ -109,31 +109,31 @@ export function FinanceiroView({
       {/* Financial Summary Strip */}
       {resumo && (
         <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">
-          <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl p-4">
+          <div className="bg-white dark:bg-[#1B1336] border border-[#E4E1F0] dark:border-[#2F2357] rounded-xl p-4">
             <div className="text-[11px] text-slate-500 dark:text-slate-400">Valor inicial</div>
             <div className="mt-1 text-lg font-mono font-semibold tabular-nums">
               {formatBRL(resumo.valor_inicial)}
             </div>
           </div>
-          <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl p-4">
+          <div className="bg-white dark:bg-[#1B1336] border border-[#E4E1F0] dark:border-[#2F2357] rounded-xl p-4">
             <div className="text-[11px] text-slate-500 dark:text-slate-400">Recebimentos</div>
             <div className="mt-1 text-lg font-mono font-semibold tabular-nums text-emerald-700 dark:text-emerald-400">
               {formatBRL(resumo.entradas)}
             </div>
           </div>
-          <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl p-4">
+          <div className="bg-white dark:bg-[#1B1336] border border-[#E4E1F0] dark:border-[#2F2357] rounded-xl p-4">
             <div className="text-[11px] text-slate-500 dark:text-slate-400">Vendas de planos</div>
             <div className="mt-1 text-lg font-mono font-semibold tabular-nums text-emerald-700 dark:text-emerald-400">
               {formatBRL(resumo.vendas_planos)}
             </div>
           </div>
-          <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl p-4">
+          <div className="bg-white dark:bg-[#1B1336] border border-[#E4E1F0] dark:border-[#2F2357] rounded-xl p-4">
             <div className="text-[11px] text-slate-500 dark:text-slate-400">Retiradas</div>
             <div className="mt-1 text-lg font-mono font-semibold tabular-nums text-red-700 dark:text-red-400">
               {formatBRL(resumo.retiradas)}
             </div>
           </div>
-          <div className="col-span-2 lg:col-span-1 bg-[#0F172A] dark:bg-blue-950/60 border border-[#0F172A] dark:border-blue-800 rounded-xl p-4 text-white">
+          <div className="col-span-2 lg:col-span-1 bg-[#362569] dark:bg-[#2B1D56] border border-[#362569] dark:border-[#493485] rounded-xl p-4 text-white">
             <div className="text-[11px] text-slate-300">Saldo esperado</div>
             <div className="mt-1 text-lg font-mono font-semibold tabular-nums">
               {formatBRL(resumo.saldo_esperado)}
@@ -143,7 +143,7 @@ export function FinanceiroView({
       )}
 
       {/* New Movement Form */}
-      <section className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl p-6">
+      <section className="bg-white dark:bg-[#1B1336] border border-[#E4E1F0] dark:border-[#2F2357] rounded-xl p-6">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-5">
           <div>
             <h2 className="text-base font-semibold text-slate-900 dark:text-white">
@@ -168,7 +168,7 @@ export function FinanceiroView({
               <select
                 value={tipo}
                 onChange={(e) => setTipo(e.target.value as TipoMovimentacao)}
-                className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600/30"
+                className="w-full px-3 py-2 text-sm rounded-lg border border-[#DFDCEB] dark:border-[#372866] bg-white dark:bg-[#140E2A] focus:outline-none focus:ring-2 focus:ring-blue-600/30"
               >
                 <option value="ENTRADA">Recebimento em dinheiro</option>
                 <option value="VENDA_PLANO">Venda de plano em espécie</option>
@@ -188,7 +188,7 @@ export function FinanceiroView({
                 value={valorStr}
                 onChange={(e) => setValorStr(e.target.value)}
                 placeholder="Ex.: 99,90"
-                className="w-full px-3 py-2 text-sm font-mono tabular-nums rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600/30"
+                className="w-full px-3 py-2 text-sm font-mono tabular-nums rounded-lg border border-[#DFDCEB] dark:border-[#372866] bg-white dark:bg-[#140E2A] focus:outline-none focus:ring-2 focus:ring-blue-600/30"
               />
             </div>
 
@@ -202,13 +202,13 @@ export function FinanceiroView({
                 value={descricao}
                 onChange={(e) => setDescricao(e.target.value)}
                 placeholder="Ex.: Mensalidade plano anual"
-                className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600/30"
+                className="w-full px-3 py-2 text-sm rounded-lg border border-[#DFDCEB] dark:border-[#372866] bg-white dark:bg-[#140E2A] focus:outline-none focus:ring-2 focus:ring-blue-600/30"
               />
             </div>
           </div>
 
           {tipo === 'VENDA_PLANO' && (
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4 p-4 rounded-lg bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800">
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4 p-4 rounded-lg bg-[#F7F5FC] dark:bg-[#140E2A]/60 border border-[#E4E1F0] dark:border-[#2F2357]">
               <div>
                 <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
                   Nome do cliente
@@ -218,7 +218,7 @@ export function FinanceiroView({
                   required
                   value={cliente}
                   onChange={(e) => setCliente(e.target.value)}
-                  className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#DFDCEB] dark:border-[#372866] bg-white dark:bg-[#140E2A]"
                 />
               </div>
               <div>
@@ -230,7 +230,7 @@ export function FinanceiroView({
                   required
                   value={matricula}
                   onChange={(e) => setMatricula(e.target.value)}
-                  className="w-full px-3 py-2 text-sm font-mono rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+                  className="w-full px-3 py-2 text-sm font-mono rounded-lg border border-[#DFDCEB] dark:border-[#372866] bg-white dark:bg-[#140E2A]"
                 />
               </div>
               <div>
@@ -243,7 +243,7 @@ export function FinanceiroView({
                   value={plano}
                   onChange={(e) => setPlano(e.target.value)}
                   placeholder="Ex.: Mensal / Anual"
-                  className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#DFDCEB] dark:border-[#372866] bg-white dark:bg-[#140E2A]"
                 />
               </div>
             </div>
@@ -260,7 +260,7 @@ export function FinanceiroView({
                 value={justificativa}
                 onChange={(e) => setJustificativa(e.target.value)}
                 placeholder="Motivo ou autorização da operação..."
-                className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+                className="w-full px-3 py-2 text-sm rounded-lg border border-[#DFDCEB] dark:border-[#372866] bg-white dark:bg-[#140E2A]"
               />
             </div>
           )}
@@ -268,7 +268,7 @@ export function FinanceiroView({
           <button
             type="submit"
             disabled={!turnoAtivo || turnoAtivo.status === 'ENCERRADO' || submitting}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#0F172A] hover:bg-slate-800 dark:bg-blue-600 dark:hover:bg-blue-500 text-white text-sm font-semibold transition-colors disabled:opacity-50 cursor-pointer"
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#362569] hover:bg-[#2A1C54] dark:bg-[#E4FE43] dark:hover:bg-[#d5f132] text-white dark:text-[#1D123D] text-sm font-semibold transition-colors disabled:opacity-50 cursor-pointer"
           >
             <Plus className="w-4 h-4" />
             <span>{submitting ? 'Confirmando no servidor...' : 'Registrar lançamento'}</span>
@@ -277,8 +277,8 @@ export function FinanceiroView({
       </section>
 
       {/* Immutable Financial Ledger Table */}
-      <section className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
-        <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+      <section className="bg-white dark:bg-[#1B1336] border border-[#E4E1F0] dark:border-[#2F2357] rounded-xl overflow-hidden">
+        <div className="px-6 py-4 border-b border-[#E4E1F0] dark:border-[#2F2357] flex items-center justify-between">
           <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
             {turnoAtivo
               ? `Extrato do turno #${turnoAtivo.id}`
@@ -290,7 +290,7 @@ export function FinanceiroView({
         </div>
         <div className="overflow-x-auto">
           <table className="w-full text-xs">
-            <thead className="bg-slate-50 dark:bg-slate-900/70 text-slate-500 dark:text-slate-400">
+            <thead className="bg-[#F7F5FC] dark:bg-[#140E2A]/80 text-slate-500 dark:text-slate-400">
               <tr>
                 <th className="text-left font-medium px-4 py-2.5">Data/Hora</th>
                 <th className="text-left font-medium px-4 py-2.5">Tipo</th>
@@ -300,7 +300,7 @@ export function FinanceiroView({
                 <th className="text-right font-medium px-4 py-2.5">Valor</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+            <tbody className="divide-y divide-[#EEEBF6] dark:divide-[#281E4A]">
               {movsTurno.length === 0 ? (
                 <tr>
                   <td colSpan={6} className="text-center py-8 text-slate-500 dark:text-slate-400">

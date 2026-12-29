@@ -320,8 +320,8 @@ export default function App() {
 
   if (checkingSession) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-[#F4F6F9] dark:bg-[#0B1120] text-sm text-slate-500">
-        Verificando sessão Supabase...
+      <div className="min-h-screen flex items-center justify-center bg-[#F6F5FA] dark:bg-[#120C26] text-sm text-[#4E3596] dark:text-[#E4FE43] font-medium">
+        Carregando 349 CT Academia...
       </div>
     );
   }
@@ -440,16 +440,21 @@ export default function App() {
             (session.usuario.perfil === 'ADMINISTRADOR' ||
               session.usuario.perfil === 'GERENCIA') && <AuditoriaView state={state} />}
           {route === 'admin' && session.usuario.perfil === 'ADMINISTRADOR' && (
-            <AdminView state={state} onRefresh={refreshState} onNotify={notify} />
+            <AdminView
+              state={state}
+              currentUserId={session.usuario.id}
+              onRefresh={refreshState}
+              onNotify={notify}
+            />
           )}
         </>
       )}
 
       {toast && (
         <div
-          className={`no-print fixed bottom-5 right-5 z-50 max-w-sm px-4 py-3 rounded-lg border text-xs font-medium shadow-lg transition-opacity ${
+          className={`no-print fixed bottom-5 right-5 z-50 max-w-sm px-4 py-3 rounded-xl border text-xs font-medium shadow-lg transition-opacity ${
             toast.type === 'ok'
-              ? 'bg-[#0F172A] border-slate-700 text-white'
+              ? 'bg-[#362569] border-[#4E3596] text-white'
               : 'bg-red-800 border-red-700 text-white'
           }`}
           role="status"

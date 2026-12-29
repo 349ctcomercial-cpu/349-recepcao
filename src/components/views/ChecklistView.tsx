@@ -117,7 +117,7 @@ export function ChecklistView({ state, turnoAtivo, onRefresh, onNotify }: Checkl
 
   return (
     <div className="space-y-6">
-      <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl p-6">
+      <div className="bg-white dark:bg-[#1B1336] border border-[#E4E1F0] dark:border-[#2F2357] rounded-xl p-6">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
           <div>
             <h2 className="text-base font-semibold text-slate-900 dark:text-white">
@@ -130,7 +130,7 @@ export function ChecklistView({ state, turnoAtivo, onRefresh, onNotify }: Checkl
             </p>
           </div>
 
-          <div className="inline-flex items-center p-1 bg-slate-100 dark:bg-slate-900 rounded-lg border border-slate-200 dark:border-slate-800 self-start">
+          <div className="inline-flex items-center p-1 bg-slate-100 dark:bg-[#140E2A] rounded-lg border border-[#E4E1F0] dark:border-[#2F2357] self-start">
             <button
               type="button"
               onClick={() => setMomento('ABERTURA')}
@@ -156,7 +156,7 @@ export function ChecklistView({ state, turnoAtivo, onRefresh, onNotify }: Checkl
           </div>
         </div>
 
-        <div className="divide-y divide-slate-100 dark:divide-slate-800 border-t border-b border-slate-100 dark:border-slate-800">
+        <div className="divide-y divide-[#EEEBF6] dark:divide-[#281E4A] border-t border-b border-[#EEEBF6] dark:border-[#281E4A]">
           {itensAtivos.map((item) => {
             const val = draft[item.id] || { status: 'NAO_VERIFICADO' as StatusItem, descricao: '' };
             const recCount = recurringMap.get(item.id) || 0;
@@ -214,8 +214,8 @@ export function ChecklistView({ state, turnoAtivo, onRefresh, onNotify }: Checkl
                                 ? 'bg-emerald-700 border-emerald-700 text-white'
                                 : opt.value === 'COM_NOVIDADE'
                                   ? 'bg-amber-600 border-amber-600 text-white'
-                                  : 'bg-[#0F172A] border-[#0F172A] text-white dark:bg-blue-600 dark:border-blue-600'
-                              : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
+                                  : 'bg-[#362569] border-[#362569] text-white dark:bg-[#E4FE43] dark:border-[#E4FE43] dark:text-[#1D123D]'
+                              : 'border-[#DFDCEB] dark:border-[#372866] text-slate-600 dark:text-slate-300 hover:bg-[#F7F5FC] dark:hover:bg-[#261B4B]'
                           }`}
                         >
                           {opt.label}
@@ -245,10 +245,10 @@ export function ChecklistView({ state, turnoAtivo, onRefresh, onNotify }: Checkl
                           ? 'Descrição obrigatória da novidade encontrada...'
                           : 'Observação opcional...'
                       }
-                      className={`w-full px-3 py-2 text-xs rounded-lg border bg-white dark:bg-slate-900 focus:outline-none ${
+                      className={`w-full px-3 py-2 text-xs rounded-lg border bg-white dark:bg-[#140E2A] focus:outline-none ${
                         val.status === 'COM_NOVIDADE' && !val.descricao.trim()
                           ? 'border-amber-400 dark:border-amber-600'
-                          : 'border-slate-200 dark:border-slate-700'
+                          : 'border-[#DFDCEB] dark:border-[#372866]'
                       }`}
                     />
                   </div>
@@ -263,7 +263,7 @@ export function ChecklistView({ state, turnoAtivo, onRefresh, onNotify }: Checkl
             type="button"
             disabled={!turnoAtivo || turnoAtivo.status === 'ENCERRADO' || saving}
             onClick={handleSave}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#0F172A] hover:bg-slate-800 dark:bg-blue-600 dark:hover:bg-blue-500 text-white text-sm font-semibold transition-colors disabled:opacity-50 cursor-pointer"
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#362569] hover:bg-[#2A1C54] dark:bg-[#E4FE43] dark:hover:bg-[#d5f132] text-white dark:text-[#1D123D] text-sm font-semibold transition-colors disabled:opacity-50 cursor-pointer"
           >
             <Save className="w-4 h-4" />
             <span>
@@ -276,15 +276,15 @@ export function ChecklistView({ state, turnoAtivo, onRefresh, onNotify }: Checkl
       </div>
 
       {/* Recent Checklist Records */}
-      <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
-        <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800">
+      <div className="bg-white dark:bg-[#1B1336] border border-[#E4E1F0] dark:border-[#2F2357] rounded-xl overflow-hidden">
+        <div className="px-6 py-4 border-b border-[#E4E1F0] dark:border-[#2F2357]">
           <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
             Histórico recente de novidades
           </h3>
         </div>
         <div className="overflow-x-auto">
           <table className="w-full text-xs">
-            <thead className="bg-slate-50 dark:bg-slate-900/70 text-slate-500 dark:text-slate-400">
+            <thead className="bg-[#F7F5FC] dark:bg-[#140E2A]/80 text-slate-500 dark:text-slate-400">
               <tr>
                 <th className="text-left font-medium px-4 py-2.5">Turno</th>
                 <th className="text-left font-medium px-4 py-2.5">Momento</th>
@@ -294,7 +294,7 @@ export function ChecklistView({ state, turnoAtivo, onRefresh, onNotify }: Checkl
                 <th className="text-left font-medium px-4 py-2.5">Data/Hora</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+            <tbody className="divide-y divide-[#EEEBF6] dark:divide-[#281E4A]">
               {state.registros_checklist.filter((r) => r.status === 'COM_NOVIDADE').length === 0 ? (
                 <tr>
                   <td colSpan={6} className="text-center py-8 text-slate-500 dark:text-slate-400">

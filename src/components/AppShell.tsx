@@ -1,7 +1,6 @@
 import {
   AlertTriangle,
   ArrowLeftRight,
-  BookOpenCheck,
   ClipboardCheck,
   Clock,
   FileBarChart2,
@@ -102,15 +101,21 @@ export function AppShell({
 
   const navContent = (
     <div className="flex flex-col h-full">
-      <div className="h-16 px-5 flex items-center gap-3 border-b border-slate-200 dark:border-slate-800 shrink-0">
-        <div className="w-8 h-8 rounded-lg bg-[#0F172A] dark:bg-blue-600 flex items-center justify-center shrink-0">
-          <BookOpenCheck className="w-4 h-4 text-white" />
+      <div className="h-16 px-4 flex items-center gap-3 border-b border-[#E4E1F0] dark:border-[#2F2357] shrink-0">
+        <div className="w-14 h-9 rounded-lg overflow-hidden bg-[#362569] border border-[#493485]/40 shrink-0">
+          <img
+            src="/assets/349ct-logo.webp"
+            alt="349 CT"
+            loading="eager"
+            decoding="sync"
+            className="w-full h-full object-cover object-center scale-150"
+          />
         </div>
         <div className="min-w-0">
-          <div className="text-sm font-semibold text-slate-900 dark:text-white truncate">
-            Livro Digital
+          <div className="text-xs font-bold uppercase tracking-[0.12em] text-[#362569] dark:text-[#E4FE43] truncate">
+            349 CT Academia
           </div>
-          <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+          <div className="text-[11px] text-slate-500 dark:text-slate-300/75 truncate">
             {estabelecimento}
           </div>
         </div>
@@ -128,10 +133,10 @@ export function AppShell({
                 onNavigate(item.id);
                 setMobileOpen(false);
               }}
-              className={`w-full flex items-center justify-between gap-2.5 px-3 py-2 rounded-lg text-[13px] font-medium transition-colors cursor-pointer ${
+              className={`w-full flex items-center justify-between gap-2.5 px-3 py-2 rounded-xl text-[13px] font-medium transition-colors cursor-pointer ${
                 active
-                  ? 'bg-[#0F172A] text-white dark:bg-blue-600 dark:text-white'
-                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/70 hover:text-slate-900 dark:hover:text-white'
+                  ? 'bg-[#362569] text-white dark:bg-[#E4FE43] dark:text-[#1D123D] font-semibold'
+                  : 'text-slate-600 dark:text-slate-300 hover:bg-[#F2EFFB] dark:hover:bg-[#261B4B] hover:text-[#362569] dark:hover:text-white'
               }`}
             >
               <span className="flex items-center gap-2.5 min-w-0">
@@ -141,7 +146,9 @@ export function AppShell({
               {item.id === 'ocorrencias' && openPendingCount > 0 && (
                 <span
                   className={`text-[11px] font-mono tabular-nums shrink-0 ${
-                    active ? 'text-amber-200' : 'text-amber-700 dark:text-amber-400'
+                    active
+                      ? 'text-[#E4FE43] dark:text-[#1D123D]'
+                      : 'text-amber-700 dark:text-amber-400'
                   }`}
                 >
                   {openPendingCount}
@@ -152,12 +159,12 @@ export function AppShell({
         })}
       </nav>
 
-      <div className="p-4 border-t border-slate-200 dark:border-slate-800 shrink-0 space-y-3">
+      <div className="p-4 border-t border-[#E4E1F0] dark:border-[#2F2357] shrink-0 space-y-3">
         <div className="text-xs">
           <div className="font-semibold text-slate-900 dark:text-white truncate">
             {usuario.funcionario_nome}
           </div>
-          <div className="text-slate-500 dark:text-slate-400 mt-0.5 flex items-center gap-1.5">
+          <div className="text-slate-500 dark:text-slate-300/75 mt-0.5 flex items-center gap-1.5">
             <span>{labelPerfil(usuario.perfil)}</span>
             <span aria-hidden="true">·</span>
             <span className="font-mono">{terminal}</span>
@@ -166,7 +173,7 @@ export function AppShell({
         <button
           type="button"
           onClick={onLogout}
-          className="w-full flex items-center justify-center gap-2 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+          className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-xl border border-[#DFDCEB] dark:border-[#372866] text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-[#F2EFFB] dark:hover:bg-[#261B4B] transition-colors cursor-pointer"
         >
           <LogOut className="w-3.5 h-3.5" />
           <span>Encerrar sessão</span>
@@ -178,9 +185,9 @@ export function AppShell({
   const isConnected = online && wsConnected;
 
   return (
-    <div className="min-h-screen flex bg-[#F4F6F9] dark:bg-[#0B1120] text-slate-900 dark:text-slate-100">
+    <div className="min-h-screen flex bg-[#F6F5FA] dark:bg-[#120C26] text-slate-900 dark:text-slate-100">
       {/* Desktop Sidebar */}
-      <aside className="no-print hidden lg:flex lg:flex-col lg:w-64 lg:fixed lg:inset-y-0 bg-white dark:bg-[#111827] border-r border-slate-200 dark:border-slate-800 z-20">
+      <aside className="no-print hidden lg:flex lg:flex-col lg:w-64 lg:fixed lg:inset-y-0 bg-white dark:bg-[#1B1336] border-r border-[#E4E1F0] dark:border-[#2F2357] z-20">
         {navContent}
       </aside>
 
@@ -188,14 +195,14 @@ export function AppShell({
       {mobileOpen && (
         <div className="no-print fixed inset-0 z-50 lg:hidden flex">
           <div
-            className="fixed inset-0 bg-black/40"
+            className="fixed inset-0 bg-[#120C26]/60 backdrop-blur-[2px]"
             onClick={() => setMobileOpen(false)}
           />
-          <aside className="relative w-72 max-w-[85vw] bg-white dark:bg-[#111827] h-full border-r border-slate-200 dark:border-slate-800 z-10">
+          <aside className="relative w-72 max-w-[85vw] bg-white dark:bg-[#1B1336] h-full border-r border-[#E4E1F0] dark:border-[#2F2357] z-10">
             <button
               type="button"
               onClick={() => setMobileOpen(false)}
-              className="absolute top-4 right-3 p-1.5 rounded-md text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+              className="absolute top-4 right-3 p-1.5 rounded-md text-slate-500 hover:bg-[#F2EFFB] dark:hover:bg-[#261B4B]"
               aria-label="Fechar menu"
             >
               <X className="w-4 h-4" />
@@ -207,12 +214,12 @@ export function AppShell({
 
       {/* Main Content */}
       <div className="flex-1 lg:pl-64 flex flex-col min-w-0">
-        <header className="no-print sticky top-0 z-10 h-16 px-4 sm:px-6 bg-white/95 dark:bg-[#111827]/95 backdrop-blur border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-4">
+        <header className="no-print sticky top-0 z-10 h-16 px-4 sm:px-6 bg-white/95 dark:bg-[#1B1336]/95 backdrop-blur border-b border-[#E4E1F0] dark:border-[#2F2357] flex items-center justify-between gap-4">
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
               onClick={() => setMobileOpen(true)}
-              className="lg:hidden p-2 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300"
+              className="lg:hidden p-2 rounded-lg border border-[#DFDCEB] dark:border-[#372866] text-slate-700 dark:text-slate-200"
               aria-label="Abrir menu"
             >
               <Menu className="w-4 h-4" />
@@ -222,7 +229,7 @@ export function AppShell({
                 {ROUTE_TITLES[route]}
               </h1>
               {activeShiftLabel && (
-                <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                <div className="text-[11px] text-slate-500 dark:text-slate-300/75 truncate">
                   {activeShiftLabel}
                 </div>
               )}
@@ -233,7 +240,7 @@ export function AppShell({
             <div
               className={`hidden sm:flex items-center gap-1.5 text-xs font-medium whitespace-nowrap ${
                 isConnected
-                  ? 'text-emerald-700 dark:text-emerald-400'
+                  ? 'text-emerald-700 dark:text-[#E4FE43]'
                   : 'text-amber-700 dark:text-amber-400'
               }`}
               title={
@@ -253,7 +260,7 @@ export function AppShell({
             <button
               type="button"
               onClick={onToggleDark}
-              className="p-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+              className="p-2 rounded-lg border border-[#DFDCEB] dark:border-[#372866] bg-white dark:bg-[#140E2A] text-[#362569] dark:text-[#E4FE43] hover:bg-[#F2EFFB] dark:hover:bg-[#261B4B] transition-colors cursor-pointer"
               aria-label={dark ? 'Ativar modo claro' : 'Ativar modo escuro'}
               title={dark ? 'Modo claro' : 'Modo escuro'}
             >

@@ -119,7 +119,7 @@ export function DashboardView({ state, turnoAtivo, onNavigate }: DashboardViewPr
     <div className="space-y-6">
       {/* KPI Strip */}
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-        <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl p-5 flex flex-col justify-between">
+        <div className="bg-white dark:bg-[#1B1336] border border-[#E4E1F0] dark:border-[#2F2357] rounded-xl p-5 flex flex-col justify-between">
           <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
             <span>Turno atual</span>
             <Clock className="w-4 h-4" />
@@ -144,7 +144,7 @@ export function DashboardView({ state, turnoAtivo, onNavigate }: DashboardViewPr
               <button
                 type="button"
                 onClick={() => onNavigate('turno')}
-                className="mt-1.5 inline-flex items-center gap-1 text-xs font-semibold text-blue-700 dark:text-blue-400 hover:underline cursor-pointer"
+                className="mt-1.5 inline-flex items-center gap-1 text-xs font-semibold text-[#4E3596] dark:text-[#E4FE43] hover:underline cursor-pointer"
               >
                 <span>Abrir turno agora</span>
                 <ArrowRight className="w-3.5 h-3.5" />
@@ -153,7 +153,7 @@ export function DashboardView({ state, turnoAtivo, onNavigate }: DashboardViewPr
           )}
         </div>
 
-        <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl p-5 flex flex-col justify-between">
+        <div className="bg-white dark:bg-[#1B1336] border border-[#E4E1F0] dark:border-[#2F2357] rounded-xl p-5 flex flex-col justify-between">
           <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
             <span>Saldo financeiro do turno</span>
             <Wallet className="w-4 h-4" />
@@ -170,7 +170,7 @@ export function DashboardView({ state, turnoAtivo, onNavigate }: DashboardViewPr
           </div>
         </div>
 
-        <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl p-5 flex flex-col justify-between">
+        <div className="bg-white dark:bg-[#1B1336] border border-[#E4E1F0] dark:border-[#2F2357] rounded-xl p-5 flex flex-col justify-between">
           <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
             <span>Ocorrências em aberto</span>
             <AlertTriangle className="w-4 h-4" />
@@ -185,7 +185,7 @@ export function DashboardView({ state, turnoAtivo, onNavigate }: DashboardViewPr
           </div>
         </div>
 
-        <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl p-5 flex flex-col justify-between">
+        <div className="bg-white dark:bg-[#1B1336] border border-[#E4E1F0] dark:border-[#2F2357] rounded-xl p-5 flex flex-col justify-between">
           <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
             <span>Checklist com novidade</span>
             <ClipboardList className="w-4 h-4" />
@@ -205,7 +205,7 @@ export function DashboardView({ state, turnoAtivo, onNavigate }: DashboardViewPr
 
       {/* Charts Row */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl p-5">
+        <div className="bg-white dark:bg-[#1B1336] border border-[#E4E1F0] dark:border-[#2F2357] rounded-xl p-5">
           <div className="mb-4">
             <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
               Ocorrências por categoria
@@ -215,12 +215,12 @@ export function DashboardView({ state, turnoAtivo, onNavigate }: DashboardViewPr
             </p>
           </div>
           {chartCategorias.length === 0 ? (
-            <div className="h-56 flex flex-col items-center justify-center text-center text-xs text-slate-500 dark:text-slate-400 border border-dashed border-slate-200 dark:border-slate-800 rounded-lg">
+            <div className="h-56 flex flex-col items-center justify-center text-center text-xs text-slate-500 dark:text-slate-400 border border-dashed border-[#E4E1F0] dark:border-[#2F2357] rounded-lg">
               <span>Nenhuma ocorrência registrada até o momento.</span>
               <button
                 type="button"
                 onClick={() => onNavigate('ocorrencias')}
-                className="mt-2 font-semibold text-blue-700 dark:text-blue-400 hover:underline cursor-pointer"
+                className="mt-2 font-semibold text-[#4E3596] dark:text-[#E4FE43] hover:underline cursor-pointer"
               >
                 Registrar ocorrência
               </button>
@@ -234,21 +234,21 @@ export function DashboardView({ state, turnoAtivo, onNavigate }: DashboardViewPr
                   <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: '#64748b' }} />
                   <Tooltip
                     contentStyle={{
-                      backgroundColor: '#0F172A',
-                      border: '1px solid #1E293B',
+                      backgroundColor: '#1B1336',
+                      border: '1px solid #372866',
                       borderRadius: '8px',
                       color: '#F8FAFC',
                       fontSize: '12px',
                     }}
                   />
-                  <Bar dataKey="quantidade" name="Ocorrências" fill="#1D4ED8" radius={[4, 4, 0, 0]} />
+                  <Bar dataKey="quantidade" name="Ocorrências" fill="#5B3DB8" radius={[4, 4, 0, 0]} />
                 </BarChart>
               </ResponsiveContainer>
             </div>
           )}
         </div>
 
-        <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl p-5">
+        <div className="bg-white dark:bg-[#1B1336] border border-[#E4E1F0] dark:border-[#2F2357] rounded-xl p-5">
           <div className="mb-4">
             <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
               Divergências financeiras (R$)
@@ -258,7 +258,7 @@ export function DashboardView({ state, turnoAtivo, onNavigate }: DashboardViewPr
             </p>
           </div>
           {chartDivergencias.length === 0 ? (
-            <div className="h-56 flex flex-col items-center justify-center text-center text-xs text-slate-500 dark:text-slate-400 border border-dashed border-slate-200 dark:border-slate-800 rounded-lg">
+            <div className="h-56 flex flex-col items-center justify-center text-center text-xs text-slate-500 dark:text-slate-400 border border-dashed border-[#E4E1F0] dark:border-[#2F2357] rounded-lg">
               <span>Nenhum turno encerrado ainda para comparar divergências.</span>
             </div>
           ) : (
@@ -271,14 +271,14 @@ export function DashboardView({ state, turnoAtivo, onNavigate }: DashboardViewPr
                   <Tooltip
                     formatter={(value: unknown) => [`R$ ${Number(value || 0).toFixed(2).replace('.', ',')}`, 'Diferença']}
                     contentStyle={{
-                      backgroundColor: '#0F172A',
-                      border: '1px solid #1E293B',
+                      backgroundColor: '#1B1336',
+                      border: '1px solid #372866',
                       borderRadius: '8px',
                       color: '#F8FAFC',
                       fontSize: '12px',
                     }}
                   />
-                  <Bar dataKey="diferenca" fill="#0F172A" radius={[4, 4, 0, 0]} />
+                  <Bar dataKey="diferenca" fill="#362569" radius={[4, 4, 0, 0]} />
                 </BarChart>
               </ResponsiveContainer>
             </div>
@@ -289,7 +289,7 @@ export function DashboardView({ state, turnoAtivo, onNavigate }: DashboardViewPr
       {/* Operational Lists */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* Latest Handover */}
-        <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl p-5">
+        <div className="bg-white dark:bg-[#1B1336] border border-[#E4E1F0] dark:border-[#2F2357] rounded-xl p-5">
           <div className="flex items-center justify-between mb-3">
             <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
               Última passagem de serviço
@@ -297,7 +297,7 @@ export function DashboardView({ state, turnoAtivo, onNavigate }: DashboardViewPr
             <button
               type="button"
               onClick={() => onNavigate('passagem')}
-              className="text-xs font-medium text-blue-700 dark:text-blue-400 hover:underline cursor-pointer"
+              className="text-xs font-medium text-[#4E3596] dark:text-[#E4FE43] hover:underline cursor-pointer"
             >
               Ver todas
             </button>
@@ -330,7 +330,7 @@ export function DashboardView({ state, turnoAtivo, onNavigate }: DashboardViewPr
                 <span className="text-slate-500 dark:text-slate-400">Recebido por</span>
                 <span className="font-medium">{userName(ultimaPassagem.recebido_por)}</span>
               </div>
-              <div className="pt-2 border-t border-slate-100 dark:border-slate-800 text-slate-500 dark:text-slate-400">
+              <div className="pt-2 border-t border-[#EEEBF6] dark:border-[#281E4A] text-slate-500 dark:text-slate-400">
                 {formatDateTimeBR(ultimaPassagem.recebida_em || ultimaPassagem.criada_em)}
               </div>
             </div>
@@ -342,7 +342,7 @@ export function DashboardView({ state, turnoAtivo, onNavigate }: DashboardViewPr
         </div>
 
         {/* Pending Attention Items */}
-        <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl p-5">
+        <div className="bg-white dark:bg-[#1B1336] border border-[#E4E1F0] dark:border-[#2F2357] rounded-xl p-5">
           <div className="flex items-center justify-between mb-3">
             <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
               Pendências e recorrências
@@ -350,7 +350,7 @@ export function DashboardView({ state, turnoAtivo, onNavigate }: DashboardViewPr
             <button
               type="button"
               onClick={() => onNavigate('checklist')}
-              className="text-xs font-medium text-blue-700 dark:text-blue-400 hover:underline cursor-pointer"
+              className="text-xs font-medium text-[#4E3596] dark:text-[#E4FE43] hover:underline cursor-pointer"
             >
               Checklist
             </button>
@@ -365,7 +365,7 @@ export function DashboardView({ state, turnoAtivo, onNavigate }: DashboardViewPr
               {itensRecorrentes.map((item) => (
                 <div
                   key={`rec-${item.nome}`}
-                  className="pb-2 border-b border-slate-100 dark:border-slate-800 last:border-0"
+                  className="pb-2 border-b border-[#EEEBF6] dark:border-[#281E4A] last:border-0"
                 >
                   <div className="font-medium text-amber-700 dark:text-amber-400">
                     Recorrência: {item.nome}
@@ -378,7 +378,7 @@ export function DashboardView({ state, turnoAtivo, onNavigate }: DashboardViewPr
               {pendenciasAbertas.slice(0, 4).map((p) => (
                 <div
                   key={p.id}
-                  className="pb-2 border-b border-slate-100 dark:border-slate-800 last:border-0"
+                  className="pb-2 border-b border-[#EEEBF6] dark:border-[#281E4A] last:border-0"
                 >
                   <div className="text-slate-800 dark:text-slate-200">{p.descricao}</div>
                   <div className="text-slate-500 dark:text-slate-400 mt-0.5">
@@ -391,7 +391,7 @@ export function DashboardView({ state, turnoAtivo, onNavigate }: DashboardViewPr
         </div>
 
         {/* Connected Terminals */}
-        <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl p-5">
+        <div className="bg-white dark:bg-[#1B1336] border border-[#E4E1F0] dark:border-[#2F2357] rounded-xl p-5">
           <div className="flex items-center justify-between mb-3">
             <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
               Terminais conectados
@@ -409,7 +409,7 @@ export function DashboardView({ state, turnoAtivo, onNavigate }: DashboardViewPr
               {state.terminais_conectados.map((term, idx) => (
                 <div
                   key={`${term.terminal}-${term.usuario_login}-${idx}`}
-                  className="flex items-center justify-between gap-2 pb-2 border-b border-slate-100 dark:border-slate-800 last:border-0"
+                  className="flex items-center justify-between gap-2 pb-2 border-b border-[#EEEBF6] dark:border-[#281E4A] last:border-0"
                 >
                   <div className="flex items-center gap-2 min-w-0">
                     <Monitor className="w-3.5 h-3.5 text-slate-400 shrink-0" />

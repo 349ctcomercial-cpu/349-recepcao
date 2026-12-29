@@ -21,8 +21,8 @@ export function AuditoriaView({ state }: AuditoriaViewProps) {
   }, [state.auditoria, tabelaFiltro]);
 
   return (
-    <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
-      <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+    <div className="bg-white dark:bg-[#1B1336] border border-[#E4E1F0] dark:border-[#2F2357] rounded-xl overflow-hidden">
+      <div className="px-6 py-4 border-b border-[#E4E1F0] dark:border-[#2F2357] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
             Trilha de auditoria imutável
@@ -35,7 +35,7 @@ export function AuditoriaView({ state }: AuditoriaViewProps) {
         <select
           value={tabelaFiltro}
           onChange={(e) => setTabelaFiltro(e.target.value)}
-          className="px-3 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
+          className="px-3 py-1.5 text-xs rounded-lg border border-[#DFDCEB] dark:border-[#372866] bg-white dark:bg-[#140E2A]"
         >
           {tabelas.map((t) => (
             <option key={t} value={t}>
@@ -47,7 +47,7 @@ export function AuditoriaView({ state }: AuditoriaViewProps) {
 
       <div className="overflow-x-auto">
         <table className="w-full text-xs">
-          <thead className="bg-slate-50 dark:bg-slate-900/70 text-slate-500 dark:text-slate-400">
+          <thead className="bg-[#F7F5FC] dark:bg-[#140E2A]/80 text-slate-500 dark:text-slate-400">
             <tr>
               <th className="text-left font-medium px-4 py-2.5">Data/Hora</th>
               <th className="text-left font-medium px-4 py-2.5">Tabela</th>
@@ -57,7 +57,7 @@ export function AuditoriaView({ state }: AuditoriaViewProps) {
               <th className="text-left font-medium px-4 py-2.5">Detalhes</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+          <tbody className="divide-y divide-[#EEEBF6] dark:divide-[#281E4A]">
             {rows.length === 0 ? (
               <tr>
                 <td colSpan={6} className="text-center py-8 text-slate-500">

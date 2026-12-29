@@ -14,11 +14,12 @@ export type Perfil = 'ADMINISTRADOR' | 'GERENCIA' | 'FUNCIONARIO';
 export interface UsuarioDb {
   id: number;
   funcionario_id: number;
-  auth_id: string;
+  auth_id: string | null;
   login: string;
   perfil: Perfil;
   ativo: boolean;
   primeiro_acesso?: boolean;
+  excluido_em?: string | null;
 }
 
 export interface AuthContext {
@@ -61,6 +62,15 @@ function isMissingPrimeiroAcessoCol(err: { code?: string; message?: string } | n
     err.code === '42703' ||
     err.code === 'PGRST204' ||
     /primeiro_acesso/i.test(err.message || '')
+  );
+}
+
+function isMissingExcluidoCol(err: { code?: string; message?: string } | null | undefined): boolean {
+  if (!err) return false;
+  return (
+    err.code === '42703' ||
+    err.code === 'PGRST204' ||
+    /excluido_em/i.test(err.message || '')
   );
 }
 
@@ -371,6 +381,9 @@ export function createApiApp(options?: {
       const { usuario, terminal } = req.auth!;
       const sb = getSupabaseAdmin();
 
+      if (!usuario.auth_id) {
+        throw new Error('BAD_REQUEST: Esta conta de acesso já foi excluída.');
+      }
       const { data: currentAuth } = await sb.auth.admin.getUserById(usuario.auth_id);
       const existingMeta = (currentAuth?.user?.user_metadata || {}) as Record<string, unknown>;
 
@@ -411,6 +424,10 @@ export function createApiApp(options?: {
       const { usuario, terminal } = req.auth!;
       const sb = getSupabaseAdmin();
 
+      if (!usuario.auth_id) {
+        res.json({ ok: true });
+        return;
+      }
       const { data: currentAuth } = await sb.auth.admin.getUserById(usuario.auth_id);
       const existingMeta = (currentAuth?.user?.user_metadata || {}) as Record<string, unknown>;
 
@@ -478,11 +495,12 @@ export function createApiApp(options?: {
       let usuariosRows = (usrRes.data || []) as Array<{
         id: number;
         funcionario_id: number;
-        auth_id: string;
+        auth_id: string | null;
         login: string;
         perfil: Perfil;
         ativo: boolean;
         primeiro_acesso?: boolean;
+        excluido_em?: string | null;
       }>;
       let usuariosErr = usrRes.error;
       if (isMissingPrimeiroAcessoCol(usuariosErr)) {
@@ -558,16 +576,22 @@ export function createApiApp(options?: {
           configSistema.estabelecimento || 'Livro Digital de Passagem de Serviço',
         funcionarios: funcRes.data || [],
         usuarios: usuariosRows.map((u) => {
-          const meta = authMetaById.get(u.auth_id);
+          const meta = u.auth_id ? authMetaById.get(u.auth_id) : undefined;
+          const excluido = Boolean(
+            u.excluido_em ||
+              (!u.ativo && !u.auth_id) ||
+              String(u.login).startsWith('excluido_')
+          );
           return {
             id: u.id,
             funcionario_id: u.funcionario_id,
             funcionario_nome: funcMap.get(u.funcionario_id) || u.login,
             login: u.login,
-            email: meta?.email,
+            email: excluido ? undefined : meta?.email,
             perfil: u.perfil,
             ativo: u.ativo,
-            primeiro_acesso: Boolean(u.primeiro_acesso || meta?.deveTrocarSenha),
+            primeiro_acesso: excluido ? false : Boolean(u.primeiro_acesso || meta?.deveTrocarSenha),
+            excluido,
           };
         }),
         configuracoes_turnos: (cfgTurnosRes.data || []).map((c) => ({
@@ -1319,6 +1343,9 @@ export function createApiApp(options?: {
       if (uErr || !usr) {
         throw new Error('NOT_FOUND: Usuário não encontrado.');
       }
+      if (!usr.auth_id) {
+        throw new Error('BAD_REQUEST: Esta conta de acesso já foi excluída.');
+      }
 
       const { data: authUser, error: aErr } = await sb.auth.admin.getUserById(usr.auth_id);
       if (aErr || !authUser?.user?.email) {
@@ -1390,6 +1417,128 @@ export function createApiApp(options?: {
 
       await broadcastSync('admin:usuarios');
       res.json(updated);
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  app.delete('/api/admin/usuarios/:id', requireAuth, requireRole('ADMINISTRADOR'), async (req: AuthRequest, res) => {
+    try {
+      const id = Number(req.params.id);
+      if (!Number.isInteger(id) || id <= 0) {
+        throw new Error('BAD_REQUEST: ID de usuário inválido.');
+      }
+      if (id === req.auth!.usuario.id) {
+        throw new Error('BAD_REQUEST: Você não pode excluir sua própria conta.');
+      }
+      const sb = getSupabaseAdmin();
+
+      const { data: usr, error: uErr } = await sb
+        .from('usuarios')
+        .select('id, funcionario_id, auth_id, login, perfil')
+        .eq('id', id)
+        .maybeSingle();
+      if (uErr || !usr) {
+        throw new Error('NOT_FOUND: Usuário não encontrado.');
+      }
+
+      const [tRes, cRes, mRes, oRes, psEntRes, psRecRes, pdRes] = await Promise.all([
+        sb.from('turnos').select('id', { count: 'exact', head: true }).eq('usuario_id', id),
+        sb.from('registros_checklist').select('id', { count: 'exact', head: true }).eq('usuario_id', id),
+        sb.from('movimentacoes_financeiras').select('id', { count: 'exact', head: true }).eq('usuario_id', id),
+        sb.from('ocorrencias').select('id', { count: 'exact', head: true }).eq('usuario_id', id),
+        sb.from('passagens_servico').select('id', { count: 'exact', head: true }).eq('entregue_por', id),
+        sb.from('passagens_servico').select('id', { count: 'exact', head: true }).eq('recebido_por', id),
+        sb.from('pendencias').select('id', { count: 'exact', head: true }).eq('resolvida_por', id),
+      ]);
+
+      const totalRefs =
+        (tRes.count || 0) +
+        (cRes.count || 0) +
+        (mRes.count || 0) +
+        (oRes.count || 0) +
+        (psEntRes.count || 0) +
+        (psRecRes.count || 0) +
+        (pdRes.count || 0);
+
+      if (totalRefs === 0) {
+        // Sem histórico vinculado: exclui por completo de usuarios, auth.users e funcionarios (se ocioso)
+        const { error: delUsrErr } = await sb.from('usuarios').delete().eq('id', id);
+        if (delUsrErr) throw mapPgError(delUsrErr, 'Erro ao excluir usuário');
+
+        if (usr.auth_id) {
+          await sb.auth.admin.deleteUser(usr.auth_id).catch((e) => {
+            console.error('[Delete User] Falha ao remover auth.users:', e);
+          });
+        }
+
+        const [fTurnos, fOc] = await Promise.all([
+          sb.from('turnos').select('id', { count: 'exact', head: true }).eq('entregue_por', usr.funcionario_id),
+          sb.from('ocorrencias').select('id', { count: 'exact', head: true }).eq('responsavel_id', usr.funcionario_id),
+        ]);
+        if ((fTurnos.count || 0) === 0 && (fOc.count || 0) === 0) {
+          await sb.from('funcionarios').delete().eq('id', usr.funcionario_id).then(undefined, () => undefined);
+        }
+
+        await appendAudit({
+          tabela: 'usuarios',
+          operacao: 'EXCLUIR_CONTA',
+          anterior: { id: usr.id, login: usr.login, perfil: usr.perfil },
+          novo: { modo: 'COMPLETA' },
+          usuario_id: req.auth!.usuario.id,
+          usuario_login: req.auth!.usuario.login,
+          terminal: req.auth!.terminal,
+        });
+
+        await broadcastSync('admin:usuarios');
+        res.json({ ok: true, historico_preservado: false });
+        return;
+      }
+
+      // Possui histórico operacional: preserva todos os registros/atividades e exclui o acesso e o login definitivamente
+      const sentinelLogin = `excluido_${usr.id}_${Date.now()}@removido.local`;
+      const basePatch: Record<string, unknown> = {
+        auth_id: null,
+        ativo: false,
+        login: sentinelLogin,
+        excluido_em: new Date().toISOString(),
+      };
+      let unlinkRes = await sb.from('usuarios').update(basePatch).eq('id', id);
+      if (isMissingExcluidoCol(unlinkRes.error)) {
+        unlinkRes = await sb
+          .from('usuarios')
+          .update({ auth_id: null, ativo: false, login: sentinelLogin })
+          .eq('id', id);
+      }
+
+      if (unlinkRes.error) {
+        if (unlinkRes.error.code === '23502' || unlinkRes.error.code === '23503') {
+          throw new Error(
+            'CONFLICT: Para excluir contas com histórico preservando os registros, execute uma única vez o SQL supabase/migrations/0003_exclusao_usuarios.sql no SQL Editor do Supabase.'
+          );
+        }
+        throw mapPgError(unlinkRes.error, 'Erro ao desvincular login do usuário');
+      }
+
+      if (usr.auth_id) {
+        const { error: delAuthErr } = await sb.auth.admin.deleteUser(usr.auth_id);
+        if (delAuthErr) {
+          console.error('[Delete User] Falha ao remover auth.users:', delAuthErr.message);
+        }
+      }
+
+      await appendAudit({
+        tabela: 'usuarios',
+        operacao: 'EXCLUIR_CONTA',
+        anterior: { id: usr.id, login: usr.login, perfil: usr.perfil },
+        novo: { modo: 'ACESSO_REMOVIDO_HISTORICO_PRESERVADO', registros_vinculados: totalRefs },
+        usuario_id: req.auth!.usuario.id,
+        usuario_login: req.auth!.usuario.login,
+        terminal: req.auth!.terminal,
+      });
+
+      await broadcastSync('admin:usuarios');
+      res.json({ ok: true, historico_preservado: true, registros_vinculados: totalRefs });
     } catch (err) {
       handleError(res, err);
     }

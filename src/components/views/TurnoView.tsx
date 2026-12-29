@@ -142,7 +142,7 @@ export function TurnoView({
     <div className="space-y-6">
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* Open New Shift */}
-        <section className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl p-6">
+        <section className="bg-white dark:bg-[#1B1336] border border-[#E4E1F0] dark:border-[#2F2357] rounded-xl p-6">
           <div className="mb-5">
             <h2 className="text-base font-semibold text-slate-900 dark:text-white">
               Abrir novo turno
@@ -164,7 +164,7 @@ export function TurnoView({
                   required
                   value={dataOp}
                   onChange={(e) => setDataOp(e.target.value)}
-                  className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600/30"
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#DFDCEB] dark:border-[#372866] bg-white dark:bg-[#140E2A] focus:outline-none focus:ring-2 focus:ring-blue-600/30"
                 />
               </div>
 
@@ -175,7 +175,7 @@ export function TurnoView({
                 <select
                   value={configId}
                   onChange={(e) => setConfigId(Number(e.target.value))}
-                  className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600/30"
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#DFDCEB] dark:border-[#372866] bg-white dark:bg-[#140E2A] focus:outline-none focus:ring-2 focus:ring-blue-600/30"
                 >
                   {state.configuracoes_turnos.map((c) => (
                     <option key={c.id} value={c.id}>
@@ -198,7 +198,7 @@ export function TurnoView({
                   value={valorInicial}
                   onChange={(e) => setValorInicial(e.target.value)}
                   placeholder="150,00"
-                  className="w-full px-3 py-2 text-sm font-mono tabular-nums rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600/30"
+                  className="w-full px-3 py-2 text-sm font-mono tabular-nums rounded-lg border border-[#DFDCEB] dark:border-[#372866] bg-white dark:bg-[#140E2A] focus:outline-none focus:ring-2 focus:ring-blue-600/30"
                 />
               </div>
 
@@ -209,7 +209,7 @@ export function TurnoView({
                 <select
                   value={entreguePor}
                   onChange={(e) => setEntreguePor(e.target.value)}
-                  className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600/30"
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#DFDCEB] dark:border-[#372866] bg-white dark:bg-[#140E2A] focus:outline-none focus:ring-2 focus:ring-blue-600/30"
                 >
                   <option value="">Não especificado</option>
                   {state.funcionarios
@@ -232,14 +232,14 @@ export function TurnoView({
                 value={obsIniciais}
                 onChange={(e) => setObsIniciais(e.target.value)}
                 placeholder="Condições encontradas ao assumir o serviço..."
-                className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600/30"
+                className="w-full px-3 py-2 text-sm rounded-lg border border-[#DFDCEB] dark:border-[#372866] bg-white dark:bg-[#140E2A] focus:outline-none focus:ring-2 focus:ring-blue-600/30"
               />
             </div>
 
             <button
               type="submit"
               disabled={submittingOpen}
-              className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg bg-[#0F172A] hover:bg-slate-800 dark:bg-blue-600 dark:hover:bg-blue-500 text-white text-sm font-semibold transition-colors disabled:opacity-60 cursor-pointer"
+              className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg bg-[#362569] hover:bg-[#2A1C54] dark:bg-[#E4FE43] dark:hover:bg-[#d5f132] text-white dark:text-[#1D123D] text-sm font-semibold transition-colors disabled:opacity-60 cursor-pointer"
             >
               <Plus className="w-4 h-4" />
               <span>{submittingOpen ? 'Abrindo...' : 'Abrir turno'}</span>
@@ -248,7 +248,7 @@ export function TurnoView({
         </section>
 
         {/* Close Active Shift */}
-        <section className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl p-6">
+        <section className="bg-white dark:bg-[#1B1336] border border-[#E4E1F0] dark:border-[#2F2357] rounded-xl p-6">
           <div className="mb-5">
             <h2 className="text-base font-semibold text-slate-900 dark:text-white">
               Encerramento do turno selecionado
@@ -260,13 +260,13 @@ export function TurnoView({
           </div>
 
           {!turnoAtivo || !resumoAtivo ? (
-            <div className="py-10 text-center text-xs text-slate-500 dark:text-slate-400 border border-dashed border-slate-200 dark:border-slate-800 rounded-lg">
+            <div className="py-10 text-center text-xs text-slate-500 dark:text-slate-400 border border-dashed border-[#E4E1F0] dark:border-[#2F2357] rounded-lg">
               Nenhum turno aberto selecionado. Abra um turno ou selecione um registro em andamento
               na tabela abaixo.
             </div>
           ) : (
             <div className="space-y-4">
-              <div className="p-4 rounded-lg bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800 space-y-2 text-xs">
+              <div className="p-4 rounded-lg bg-[#F7F5FC] dark:bg-[#140E2A]/60 border border-[#E4E1F0] dark:border-[#2F2357] space-y-2 text-xs">
                 <div className="flex justify-between">
                   <span className="text-slate-500 dark:text-slate-400">Turno</span>
                   <span className="font-semibold">
@@ -296,7 +296,7 @@ export function TurnoView({
                   <span className="text-slate-500 dark:text-slate-400">Ajustes autorizados</span>
                   <span className="font-mono tabular-nums">{formatBRL(resumoAtivo.ajustes)}</span>
                 </div>
-                <div className="flex justify-between pt-2 border-t border-slate-200 dark:border-slate-700 text-sm font-semibold">
+                <div className="flex justify-between pt-2 border-t border-[#DFDCEB] dark:border-[#372866] text-sm font-semibold">
                   <span>Saldo esperado</span>
                   <span className="font-mono tabular-nums">
                     {formatBRL(resumoAtivo.saldo_esperado)}
@@ -315,7 +315,7 @@ export function TurnoView({
                     value={valorEntregue}
                     onChange={(e) => setValorEntregue(e.target.value)}
                     placeholder="Ex.: 250,00"
-                    className="w-full px-3 py-2 text-sm font-mono tabular-nums rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600/30"
+                    className="w-full px-3 py-2 text-sm font-mono tabular-nums rounded-lg border border-[#DFDCEB] dark:border-[#372866] bg-white dark:bg-[#140E2A] focus:outline-none focus:ring-2 focus:ring-blue-600/30"
                   />
                 </div>
                 <div>
@@ -323,7 +323,7 @@ export function TurnoView({
                     Diferença calculada
                   </label>
                   <div
-                    className={`px-3 py-2 text-sm font-mono tabular-nums rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/60 ${
+                    className={`px-3 py-2 text-sm font-mono tabular-nums rounded-lg border border-[#DFDCEB] dark:border-[#372866] bg-[#F7F5FC] dark:bg-[#140E2A]/60 ${
                       diferencaPrevista === null
                         ? 'text-slate-400'
                         : diferencaPrevista === 0
@@ -347,7 +347,7 @@ export function TurnoView({
                     value={justificativa}
                     onChange={(e) => setJustificativa(e.target.value)}
                     placeholder="Explique o motivo da diferença apurada..."
-                    className="w-full px-3 py-2 text-sm rounded-lg border border-red-300 dark:border-red-800 bg-white dark:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-red-500/30"
+                    className="w-full px-3 py-2 text-sm rounded-lg border border-red-300 dark:border-red-800 bg-white dark:bg-[#140E2A] focus:outline-none focus:ring-2 focus:ring-red-500/30"
                   />
                 </div>
               )}
@@ -368,12 +368,12 @@ export function TurnoView({
                       }
                     }}
                     placeholder="Ex.: Verificar impressora sem toner"
-                    className="flex-1 px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 focus:outline-none"
+                    className="flex-1 px-3 py-2 text-sm rounded-lg border border-[#DFDCEB] dark:border-[#372866] bg-white dark:bg-[#140E2A] focus:outline-none"
                   />
                   <button
                     type="button"
                     onClick={addPendencia}
-                    className="px-3 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+                    className="px-3 py-2 text-xs font-medium rounded-lg border border-[#DFDCEB] dark:border-[#372866] hover:bg-[#F7F5FC] dark:hover:bg-[#261B4B] cursor-pointer"
                   >
                     Adicionar
                   </button>
@@ -383,7 +383,7 @@ export function TurnoView({
                     {pendencias.map((p, idx) => (
                       <li
                         key={idx}
-                        className="flex items-center justify-between gap-2 px-3 py-1.5 rounded bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800"
+                        className="flex items-center justify-between gap-2 px-3 py-1.5 rounded bg-[#F7F5FC] dark:bg-[#140E2A] border border-[#E4E1F0] dark:border-[#2F2357]"
                       >
                         <span>{p}</span>
                         <button
@@ -408,7 +408,7 @@ export function TurnoView({
                   value={obsFinais}
                   onChange={(e) => setObsFinais(e.target.value)}
                   placeholder="Resumo geral para quem assumir o próximo turno..."
-                  className="w-full px-3 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 focus:outline-none"
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#DFDCEB] dark:border-[#372866] bg-white dark:bg-[#140E2A] focus:outline-none"
                 />
               </div>
 
@@ -427,15 +427,15 @@ export function TurnoView({
       </div>
 
       {/* Shifts Table */}
-      <section className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
-        <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800">
+      <section className="bg-white dark:bg-[#1B1336] border border-[#E4E1F0] dark:border-[#2F2357] rounded-xl overflow-hidden">
+        <div className="px-6 py-4 border-b border-[#E4E1F0] dark:border-[#2F2357]">
           <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
             Turnos registrados
           </h2>
         </div>
         <div className="overflow-x-auto">
           <table className="w-full text-xs">
-            <thead className="bg-slate-50 dark:bg-slate-900/70 text-slate-500 dark:text-slate-400">
+            <thead className="bg-[#F7F5FC] dark:bg-[#140E2A]/80 text-slate-500 dark:text-slate-400">
               <tr>
                 <th className="text-left font-medium px-4 py-2.5">Turno</th>
                 <th className="text-left font-medium px-4 py-2.5">Data</th>
@@ -448,7 +448,7 @@ export function TurnoView({
                 <th className="text-right font-medium px-4 py-2.5">Diferença</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+            <tbody className="divide-y divide-[#EEEBF6] dark:divide-[#281E4A]">
               {state.turnos.length === 0 ? (
                 <tr>
                   <td colSpan={9} className="text-center py-8 text-slate-500 dark:text-slate-400">
@@ -464,8 +464,8 @@ export function TurnoView({
                       onClick={() => onSelectTurno(t.id)}
                       className={`cursor-pointer transition-colors ${
                         selected
-                          ? 'bg-blue-50/70 dark:bg-blue-950/30'
-                          : 'hover:bg-slate-50 dark:hover:bg-slate-800/40'
+                          ? 'bg-[#EFEAFA] dark:bg-[#2A1E52]/65'
+                          : 'hover:bg-[#F7F5FC] dark:hover:bg-[#261B4B]/40'
                       }`}
                     >
                       <td className="px-4 py-2.5 font-medium whitespace-nowrap">
@@ -518,7 +518,7 @@ export function TurnoView({
       {/* Confirmation Modal */}
       {confirmCloseModal && turnoAtivo && resumoAtivo && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50">
-          <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl max-w-md w-full p-6 space-y-4">
+          <div className="bg-white dark:bg-[#1B1336] border border-[#E4E1F0] dark:border-[#2F2357] rounded-xl max-w-md w-full p-6 space-y-4">
             <h3 className="text-base font-semibold text-slate-900 dark:text-white">
               Confirmar encerramento do turno #{turnoAtivo.id}
             </h3>
@@ -543,7 +543,7 @@ export function TurnoView({
               <button
                 type="button"
                 onClick={() => setConfirmCloseModal(false)}
-                className="px-4 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+                className="px-4 py-2 text-xs font-medium rounded-lg border border-[#DFDCEB] dark:border-[#372866] hover:bg-[#F7F5FC] dark:hover:bg-[#261B4B] cursor-pointer"
               >
                 Cancelar
               </button>

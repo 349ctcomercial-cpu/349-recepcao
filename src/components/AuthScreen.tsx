@@ -115,8 +115,11 @@ export function AuthScreen({ dark, onToggleDark, onAuthenticated }: AuthScreenPr
       {/* Desktop 349 CT Brand Hero Panel */}
       <div className="hidden lg:flex lg:w-[54%] relative overflow-hidden flex-col justify-between bg-[#362569] text-white p-12 border-r border-[#493485]/50">
         <img
-          src="/assets/aistudio/349_fundo_de_tela_a7125dc0.png"
+          src="/assets/349ct-hero.webp"
           alt="349 CT Academia"
+          loading="eager"
+          decoding="sync"
+          fetchPriority="high"
           className="absolute inset-0 w-full h-full object-cover object-center select-none"
         />
         <div className="absolute inset-0 bg-gradient-to-b from-[#1E133D]/55 via-transparent to-[#1A1036]/80 pointer-events-none" />
@@ -173,8 +176,11 @@ export function AuthScreen({ dark, onToggleDark, onAuthenticated }: AuthScreenPr
           {/* Mobile Hero Banner */}
           <div className="lg:hidden relative h-32 rounded-2xl overflow-hidden bg-[#362569] border border-[#493485]/40">
             <img
-              src="/assets/aistudio/349_fundo_de_tela_a7125dc0.png"
+              src="/assets/349ct-logo.webp"
               alt="349 CT Academia"
+              loading="eager"
+              decoding="sync"
+              fetchPriority="high"
               className="w-full h-full object-cover object-center"
             />
           </div>
@@ -208,7 +214,7 @@ export function AuthScreen({ dark, onToggleDark, onAuthenticated }: AuthScreenPr
               <div className="space-y-4 text-xs">
                 <div className="p-4 rounded-lg bg-slate-50 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-800 space-y-2">
                   <div className="flex items-center gap-2 font-semibold text-slate-900 dark:text-white">
-                    <Database className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+                    <Database className="w-4 h-4 text-[#4E3596] dark:text-[#E4FE43]" />
                     <span>Variáveis necessárias (.env / Secrets)</span>
                   </div>
                   <ul className="space-y-1 font-mono text-[11px] text-slate-600 dark:text-slate-300">

@@ -34,6 +34,7 @@ export interface UsuarioPublico {
   perfil: Perfil;
   ativo: boolean;
   primeiro_acesso?: boolean;
+  excluido?: boolean;
 }
 
 export interface ConfiguracaoTurno {
