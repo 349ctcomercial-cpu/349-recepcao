@@ -246,6 +246,11 @@ function handleError(res: express.Response, err: unknown): void {
 function mapPgError(error: { code?: string; message?: string }, fallback: string): Error {
   if (error?.code === '23505') return new Error(`CONFLICT: ${fallback} (registro duplicado).`);
   if (error?.code === '23514') return new Error(`BAD_REQUEST: ${error.message || fallback}`);
+  if (error?.code === '42501') {
+    return new Error(
+      `Permissão negada no PostgreSQL para service_role (${error.message || fallback}). Execute os comandos GRANT para service_role no SQL Editor do Supabase.`
+    );
+  }
   if (error?.code === 'P0001') return new Error(`CONFLICT: ${error.message || fallback}`);
   return new Error(error?.message || fallback);
 }
@@ -1183,43 +1188,60 @@ export function createApiApp(options?: {
   });
 
   app.post('/api/admin/usuarios', requireAuth, requireRole('ADMINISTRADOR'), async (req: AuthRequest, res) => {
+    const sb = getSupabaseAdmin();
+    let createdAuthId: string | null = null;
+    let createdFuncId: number | null = null;
+
     try {
       const schema = z.object({
-        nome: z.string().trim().min(2).max(120),
-        login: z.string().trim().toLowerCase().min(3).max(100),
-        email: z.string().email().optional(),
-        senha: z.string().min(6).max(128),
+        nome: z.string().trim().min(2, 'Informe o nome completo (mínimo 2 caracteres).').max(120),
+        email: z.string().trim().toLowerCase().email('Informe um e-mail válido.').max(160),
+        senha: z.string().min(6, 'A senha inicial deve ter no mínimo 6 caracteres.').max(128),
         perfil: z.enum(['ADMINISTRADOR', 'GERENCIA', 'FUNCIONARIO']),
       });
       const data = schema.parse(req.body);
-      const sb = getSupabaseAdmin();
-      const email = (
-        data.email || (data.login.includes('@') ? data.login : `${data.login}@livrodigital.local`)
-      ).trim();
+      const email = data.email;
+
+      const { data: existingLogin } = await sb
+        .from('usuarios')
+        .select('id')
+        .eq('login', email)
+        .maybeSingle();
+      if (existingLogin) {
+        throw new Error('CONFLICT: Já existe um usuário cadastrado com este e-mail.');
+      }
 
       const { data: createdAuth, error: authErr } = await sb.auth.admin.createUser({
         email,
         password: data.senha,
         email_confirm: true,
-        user_metadata: { deve_trocar_senha: true },
+        user_metadata: { deve_trocar_senha: true, nome: data.nome },
       });
       if (authErr || !createdAuth?.user) {
-        throw new Error(`BAD_REQUEST: ${authErr?.message || 'Erro ao criar conta no Supabase Auth.'}`);
+        const msg = authErr?.message || 'Erro ao criar conta no Supabase Auth.';
+        if (/already.*registered|already.*exists/i.test(msg)) {
+          throw new Error(
+            'CONFLICT: Este e-mail já está registrado no Supabase Auth. Se ele não aparece na lista abaixo, exclua-o em Authentication → Users no Supabase ou use outro e-mail.'
+          );
+        }
+        throw new Error(`BAD_REQUEST: ${msg}`);
       }
+      createdAuthId = createdAuth.user.id;
 
       const { data: func, error: fErr } = await sb
         .from('funcionarios')
         .insert({ nome: data.nome, ativo: true })
         .select('*')
         .single();
-      if (fErr) throw mapPgError(fErr, 'Erro ao criar funcionário');
+      if (fErr || !func) throw mapPgError(fErr || {}, 'Erro ao criar funcionário');
+      createdFuncId = func.id;
 
       let usrInsert = await sb
         .from('usuarios')
         .insert({
           funcionario_id: func.id,
           auth_id: createdAuth.user.id,
-          login: data.login,
+          login: email,
           perfil: data.perfil,
           ativo: true,
           primeiro_acesso: true,
@@ -1232,7 +1254,7 @@ export function createApiApp(options?: {
           .insert({
             funcionario_id: func.id,
             auth_id: createdAuth.user.id,
-            login: data.login,
+            login: email,
             perfil: data.perfil,
             ativo: true,
           })
@@ -1257,6 +1279,13 @@ export function createApiApp(options?: {
       await broadcastSync('admin:usuarios');
       res.status(201).json({ ...usr, funcionario_nome: func.nome, email, primeiro_acesso: true });
     } catch (err) {
+      // Roll back partial writes so a failed attempt never leaves an orphan Auth/funcionario record
+      if (createdFuncId !== null) {
+        await sb.from('funcionarios').delete().eq('id', createdFuncId).then(undefined, () => undefined);
+      }
+      if (createdAuthId !== null) {
+        await sb.auth.admin.deleteUser(createdAuthId).catch(() => undefined);
+      }
       handleError(res, err);
     }
   });

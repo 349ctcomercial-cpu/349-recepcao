@@ -12,11 +12,11 @@ interface AdminViewProps {
 
 export function AdminView({ state, onRefresh, onNotify }: AdminViewProps) {
   const [nome, setNome] = useState('');
-  const [login, setLogin] = useState('');
   const [email, setEmail] = useState('');
   const [senha, setSenha] = useState('');
   const [perfil, setPerfil] = useState<Perfil>('FUNCIONARIO');
   const [busyUser, setBusyUser] = useState(false);
+  const [userError, setUserError] = useState<string | null>(null);
   const [sendingResetId, setSendingResetId] = useState<number | null>(null);
 
   const [novoTurnoNome, setNovoTurnoNome] = useState('');
@@ -32,26 +32,27 @@ export function AdminView({ state, onRefresh, onNotify }: AdminViewProps) {
 
   async function handleAddUser(e: React.FormEvent) {
     e.preventDefault();
+    setUserError(null);
     setBusyUser(true);
     try {
       await apiRequest('/api/admin/usuarios', {
         method: 'POST',
         body: {
           nome: nome.trim(),
-          login: login.trim().toLowerCase(),
-          email: email.trim() || undefined,
+          email: email.trim().toLowerCase(),
           senha,
           perfil,
         },
       });
       setNome('');
-      setLogin('');
       setEmail('');
       setSenha('');
       await onRefresh();
       onNotify('Usuário criado. No primeiro acesso ele será orientado a definir sua própria senha.', 'ok');
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Erro ao criar usuário.', 'err');
+      const msg = err instanceof Error ? err.message : 'Erro ao criar usuário.';
+      setUserError(msg);
+      onNotify(msg, 'err');
     } finally {
       setBusyUser(false);
     }
@@ -192,31 +193,25 @@ export function AdminView({ state, onRefresh, onNotify }: AdminViewProps) {
             Usuários e controle de acesso
           </h2>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-            Perfis: Administrador, Gerência e Funcionário. Ao cadastrar com e-mail real, você pode
-            enviar links de redefinição de senha; no primeiro acesso o usuário define sua senha pessoal.
+            O e-mail cadastrado será usado para login e envio de links de redefinição de senha. No
+            primeiro acesso o usuário define sua senha pessoal.
           </p>
         </div>
 
-        <form onSubmit={handleAddUser} className="grid grid-cols-1 md:grid-cols-6 gap-3">
+        <form onSubmit={handleAddUser} className="grid grid-cols-1 md:grid-cols-5 gap-3">
           <input
             type="text"
             required
+            minLength={2}
             placeholder="Nome completo"
             value={nome}
             onChange={(e) => setNome(e.target.value)}
             className="px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
           />
           <input
-            type="text"
-            required
-            placeholder="Login (ex.: maria)"
-            value={login}
-            onChange={(e) => setLogin(e.target.value)}
-            className="px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
-          />
-          <input
             type="email"
-            placeholder="E-mail (para reset)"
+            required
+            placeholder="E-mail (login e redefinição)"
             value={email}
             onChange={(e) => setEmail(e.target.value)}
             className="px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900"
@@ -242,19 +237,25 @@ export function AdminView({ state, onRefresh, onNotify }: AdminViewProps) {
           <button
             type="submit"
             disabled={busyUser}
-            className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg bg-[#0F172A] hover:bg-slate-800 dark:bg-blue-600 dark:hover:bg-blue-500 text-white cursor-pointer"
+            className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg bg-[#0F172A] hover:bg-slate-800 dark:bg-blue-600 dark:hover:bg-blue-500 text-white disabled:opacity-60 cursor-pointer"
           >
             <Plus className="w-3.5 h-3.5" />
-            <span>Adicionar</span>
+            <span>{busyUser ? 'Criando...' : 'Adicionar'}</span>
           </button>
         </form>
+
+        {userError && (
+          <div className="p-3 rounded-lg border border-red-200 dark:border-red-900/60 bg-red-50 dark:bg-red-950/40 text-xs text-red-700 dark:text-red-300">
+            {userError}
+          </div>
+        )}
 
         <div className="overflow-x-auto border-t border-slate-100 dark:border-slate-800 pt-2">
           <table className="w-full text-xs">
             <thead className="text-slate-500 dark:text-slate-400">
               <tr>
                 <th className="text-left font-medium py-2 pr-4">Funcionário</th>
-                <th className="text-left font-medium py-2 pr-4">Login / E-mail</th>
+                <th className="text-left font-medium py-2 pr-4">E-mail</th>
                 <th className="text-left font-medium py-2 pr-4">Perfil</th>
                 <th className="text-left font-medium py-2 pr-4">Status</th>
                 <th className="text-right font-medium py-2">Ações</th>
@@ -262,15 +263,13 @@ export function AdminView({ state, onRefresh, onNotify }: AdminViewProps) {
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
               {state.usuarios.map((u) => {
-                const hasRealEmail = Boolean(u.email && !u.email.endsWith('.local'));
+                const displayEmail = u.email || u.login;
+                const hasRealEmail = Boolean(displayEmail && displayEmail.includes('@') && !displayEmail.endsWith('.local'));
                 return (
                   <tr key={u.id}>
                     <td className="py-2.5 pr-4 font-medium">{u.funcionario_nome}</td>
-                    <td className="py-2.5 pr-4">
-                      <div className="font-mono text-slate-700 dark:text-slate-200">{u.login}</div>
-                      {u.email && (
-                        <div className="text-[11px] text-slate-500 dark:text-slate-400">{u.email}</div>
-                      )}
+                    <td className="py-2.5 pr-4 font-mono text-slate-600 dark:text-slate-300">
+                      {displayEmail}
                     </td>
                     <td className="py-2.5 pr-4">{labelPerfil(u.perfil)}</td>
                     <td className="py-2.5 pr-4">
