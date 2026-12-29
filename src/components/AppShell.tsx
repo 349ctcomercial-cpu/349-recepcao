@@ -1,0 +1,282 @@
+import {
+  AlertTriangle,
+  ArrowLeftRight,
+  BookOpenCheck,
+  ClipboardCheck,
+  Clock,
+  FileBarChart2,
+  History,
+  LayoutDashboard,
+  LogOut,
+  Menu,
+  Moon,
+  Settings,
+  ShieldAlert,
+  Sun,
+  Wallet,
+  Wifi,
+  WifiOff,
+  X,
+} from 'lucide-react';
+import React, { useState } from 'react';
+import { labelPerfil } from '../lib/format';
+import type { UsuarioPublico, ViewRoute } from '../types/domain';
+
+interface AppShellProps {
+  estabelecimento: string;
+  usuario: UsuarioPublico;
+  terminal: string;
+  route: ViewRoute;
+  onNavigate: (route: ViewRoute) => void;
+  dark: boolean;
+  onToggleDark: () => void;
+  wsConnected: boolean;
+  online: boolean;
+  onLogout: () => void;
+  openPendingCount: number;
+  activeShiftLabel: string | null;
+  children: React.ReactNode;
+}
+
+const NAV_ITEMS: Array<{
+  id: ViewRoute;
+  label: string;
+  icon: React.ComponentType<{ className?: string }>;
+  roles?: Array<'ADMINISTRADOR' | 'GERENCIA' | 'FUNCIONARIO'>;
+}> = [
+  { id: 'dashboard', label: 'Painel principal', icon: LayoutDashboard },
+  { id: 'turno', label: 'Identificação do turno', icon: Clock },
+  { id: 'checklist', label: 'Checklist de materiais', icon: ClipboardCheck },
+  { id: 'financeiro', label: 'Controle financeiro', icon: Wallet },
+  { id: 'ocorrencias', label: 'Ocorrências', icon: AlertTriangle },
+  { id: 'passagem', label: 'Passagem de serviço', icon: ArrowLeftRight },
+  { id: 'historico', label: 'Histórico e pesquisa', icon: History },
+  { id: 'relatorios', label: 'Relatórios', icon: FileBarChart2 },
+  {
+    id: 'auditoria',
+    label: 'Auditoria',
+    icon: ShieldAlert,
+    roles: ['ADMINISTRADOR', 'GERENCIA'],
+  },
+  {
+    id: 'admin',
+    label: 'Administração',
+    icon: Settings,
+    roles: ['ADMINISTRADOR'],
+  },
+];
+
+const ROUTE_TITLES: Record<ViewRoute, string> = {
+  dashboard: 'Painel principal',
+  turno: 'Identificação do turno',
+  checklist: 'Checklist de materiais',
+  financeiro: 'Controle financeiro',
+  ocorrencias: 'Registro de ocorrências',
+  passagem: 'Passagem de serviço',
+  historico: 'Histórico e pesquisa',
+  relatorios: 'Relatórios e documentos',
+  auditoria: 'Auditoria de operações',
+  admin: 'Administração e backups',
+};
+
+export function AppShell({
+  estabelecimento,
+  usuario,
+  terminal,
+  route,
+  onNavigate,
+  dark,
+  onToggleDark,
+  wsConnected,
+  online,
+  onLogout,
+  openPendingCount,
+  activeShiftLabel,
+  children,
+}: AppShellProps) {
+  const [mobileOpen, setMobileOpen] = useState(false);
+
+  const visibleNav = NAV_ITEMS.filter(
+    (item) => !item.roles || item.roles.includes(usuario.perfil)
+  );
+
+  const navContent = (
+    <div className="flex flex-col h-full">
+      <div className="h-16 px-5 flex items-center gap-3 border-b border-slate-200 dark:border-slate-800 shrink-0">
+        <div className="w-8 h-8 rounded-lg bg-[#0F172A] dark:bg-blue-600 flex items-center justify-center shrink-0">
+          <BookOpenCheck className="w-4 h-4 text-white" />
+        </div>
+        <div className="min-w-0">
+          <div className="text-sm font-semibold text-slate-900 dark:text-white truncate">
+            Livro Digital
+          </div>
+          <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+            {estabelecimento}
+          </div>
+        </div>
+      </div>
+
+      <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-1">
+        {visibleNav.map((item) => {
+          const Icon = item.icon;
+          const active = route === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => {
+                onNavigate(item.id);
+                setMobileOpen(false);
+              }}
+              className={`w-full flex items-center justify-between gap-2.5 px-3 py-2 rounded-lg text-[13px] font-medium transition-colors cursor-pointer ${
+                active
+                  ? 'bg-[#0F172A] text-white dark:bg-blue-600 dark:text-white'
+                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/70 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              <span className="flex items-center gap-2.5 min-w-0">
+                <Icon className="w-4 h-4 shrink-0" />
+                <span className="truncate">{item.label}</span>
+              </span>
+              {item.id === 'ocorrencias' && openPendingCount > 0 && (
+                <span
+                  className={`text-[11px] font-mono tabular-nums shrink-0 ${
+                    active ? 'text-amber-200' : 'text-amber-700 dark:text-amber-400'
+                  }`}
+                >
+                  {openPendingCount}
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </nav>
+
+      <div className="p-4 border-t border-slate-200 dark:border-slate-800 shrink-0 space-y-3">
+        <div className="text-xs">
+          <div className="font-semibold text-slate-900 dark:text-white truncate">
+            {usuario.funcionario_nome}
+          </div>
+          <div className="text-slate-500 dark:text-slate-400 mt-0.5 flex items-center gap-1.5">
+            <span>{labelPerfil(usuario.perfil)}</span>
+            <span aria-hidden="true">·</span>
+            <span className="font-mono">{terminal}</span>
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={onLogout}
+          className="w-full flex items-center justify-center gap-2 px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+        >
+          <LogOut className="w-3.5 h-3.5" />
+          <span>Encerrar sessão</span>
+        </button>
+      </div>
+    </div>
+  );
+
+  const isConnected = online && wsConnected;
+
+  return (
+    <div className="min-h-screen flex bg-[#F4F6F9] dark:bg-[#0B1120] text-slate-900 dark:text-slate-100">
+      {/* Desktop Sidebar */}
+      <aside className="no-print hidden lg:flex lg:flex-col lg:w-64 lg:fixed lg:inset-y-0 bg-white dark:bg-[#111827] border-r border-slate-200 dark:border-slate-800 z-20">
+        {navContent}
+      </aside>
+
+      {/* Mobile Drawer */}
+      {mobileOpen && (
+        <div className="no-print fixed inset-0 z-50 lg:hidden flex">
+          <div
+            className="fixed inset-0 bg-black/40"
+            onClick={() => setMobileOpen(false)}
+          />
+          <aside className="relative w-72 max-w-[85vw] bg-white dark:bg-[#111827] h-full border-r border-slate-200 dark:border-slate-800 z-10">
+            <button
+              type="button"
+              onClick={() => setMobileOpen(false)}
+              className="absolute top-4 right-3 p-1.5 rounded-md text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+              aria-label="Fechar menu"
+            >
+              <X className="w-4 h-4" />
+            </button>
+            {navContent}
+          </aside>
+        </div>
+      )}
+
+      {/* Main Content */}
+      <div className="flex-1 lg:pl-64 flex flex-col min-w-0">
+        <header className="no-print sticky top-0 z-10 h-16 px-4 sm:px-6 bg-white/95 dark:bg-[#111827]/95 backdrop-blur border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={() => setMobileOpen(true)}
+              className="lg:hidden p-2 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300"
+              aria-label="Abrir menu"
+            >
+              <Menu className="w-4 h-4" />
+            </button>
+            <div className="min-w-0">
+              <h1 className="text-sm sm:text-base font-semibold tracking-tight text-slate-900 dark:text-white truncate">
+                {ROUTE_TITLES[route]}
+              </h1>
+              {activeShiftLabel && (
+                <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                  {activeShiftLabel}
+                </div>
+              )}
+            </div>
+          </div>
+
+          <div className="flex items-center gap-4 shrink-0">
+            <div
+              className={`hidden sm:flex items-center gap-1.5 text-xs font-medium whitespace-nowrap ${
+                isConnected
+                  ? 'text-emerald-700 dark:text-emerald-400'
+                  : 'text-amber-700 dark:text-amber-400'
+              }`}
+              title={
+                isConnected
+                  ? 'Sincronização em tempo real ativa'
+                  : 'Reconectando ao servidor — dados digitados são preservados localmente'
+              }
+            >
+              {isConnected ? (
+                <Wifi className="w-3.5 h-3.5" />
+              ) : (
+                <WifiOff className="w-3.5 h-3.5" />
+              )}
+              <span>{isConnected ? 'Sincronizado' : 'Sem conexão'}</span>
+            </div>
+
+            <button
+              type="button"
+              onClick={onToggleDark}
+              className="p-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+              aria-label={dark ? 'Ativar modo claro' : 'Ativar modo escuro'}
+              title={dark ? 'Modo claro' : 'Modo escuro'}
+            >
+              {dark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+            </button>
+          </div>
+        </header>
+
+        {!isConnected && (
+          <div className="no-print px-4 sm:px-6 py-2.5 bg-amber-50 dark:bg-amber-950/50 border-b border-amber-200 dark:border-amber-900/60 text-xs text-amber-800 dark:text-amber-200 flex items-center gap-2">
+            <WifiOff className="w-4 h-4 shrink-0" />
+            <span>
+              Conexão em tempo real interrompida. Os rascunhos digitados permanecem salvos
+              localmente, mas movimentações financeiras e encerramentos só são efetivados após
+              confirmação do servidor.
+            </span>
+          </div>
+        )}
+
+        <main className="flex-1 p-4 sm:p-6 max-w-[1440px] w-full mx-auto">
+          {children}
+        </main>
+      </div>
+    </div>
+  );
+}

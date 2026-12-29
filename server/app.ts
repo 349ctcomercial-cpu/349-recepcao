@@ -1,0 +1,1312 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import express from 'express';
+import { z } from 'zod';
+import {
+  STORAGE_BUCKET,
+  getSupabaseAdmin,
+  isSupabaseAdminConfigured,
+} from './supabase.ts';
+
+export type Perfil = 'ADMINISTRADOR' | 'GERENCIA' | 'FUNCIONARIO';
+
+export interface UsuarioDb {
+  id: number;
+  funcionario_id: number;
+  auth_id: string;
+  login: string;
+  perfil: Perfil;
+  ativo: boolean;
+}
+
+export interface AuthContext {
+  usuario: UsuarioDb;
+  funcionarioNome: string;
+  terminal: string;
+  token: string;
+}
+
+interface AuthRequest extends express.Request {
+  auth?: AuthContext;
+}
+
+export interface ConnectedTerminalInfo {
+  terminal: string;
+  usuario_login: string;
+  usuario_nome: string;
+  perfil: Perfil;
+  conectado_em: string;
+}
+
+const MAX_UPLOAD_BYTES = 5 * 1024 * 1024;
+const ALLOWED_UPLOAD_MIMES = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/webp',
+  'application/pdf',
+]);
+
+export function sanitizeTerminal(raw: unknown): string {
+  if (typeof raw !== 'string') return 'WEB';
+  return raw.trim().slice(0, 60) || 'WEB';
+}
+
+export type ResolveAuthResult =
+  | { ok: true; auth: AuthContext }
+  | { ok: false; status: number; error: string };
+
+export async function resolveSupabaseAuth(
+  token: string,
+  terminalHeader: unknown
+): Promise<ResolveAuthResult> {
+  if (!token || !isSupabaseAdminConfigured) {
+    return { ok: false, status: 401, error: 'Sessão ausente ou Supabase não configurado no servidor.' };
+  }
+  const sb = getSupabaseAdmin();
+  const { data: userData, error: userErr } = await sb.auth.getUser(token);
+  if (userErr || !userData?.user) {
+    console.error('[Auth] getUser falhou:', userErr?.message);
+    return {
+      ok: false,
+      status: 401,
+      error: `Sessão não validada pelo servidor (${userErr?.message || 'token inválido'}). Verifique se SUPABASE_URL e SUPABASE_SERVICE_ROLE_KEY pertencem ao mesmo projeto do frontend.`,
+    };
+  }
+
+  const { data: usuario, error: uErr } = await sb
+    .from('usuarios')
+    .select('id, funcionario_id, auth_id, login, perfil, ativo')
+    .eq('auth_id', userData.user.id)
+    .maybeSingle();
+
+  if (uErr) {
+    console.error('[Auth] Consulta usuarios falhou:', uErr.code, uErr.message);
+    return {
+      ok: false,
+      status: 500,
+      error: `Erro ao consultar tabela usuarios no Supabase: ${uErr.message}. Confirme se SUPABASE_SERVICE_ROLE_KEY é a chave service_role/secret (e não a chave anon).`,
+    };
+  }
+
+  if (!usuario) {
+    return {
+      ok: false,
+      status: 403,
+      error: `Conta autenticada (${userData.user.email || userData.user.id}), mas ainda não vinculada na tabela usuarios. Execute supabase/seed_first_admin.sql no SQL Editor do Supabase.`,
+    };
+  }
+
+  if (!usuario.ativo) {
+    return {
+      ok: false,
+      status: 403,
+      error: 'Usuário vinculado, porém está marcado como inativo na tabela usuarios.',
+    };
+  }
+
+  const { data: func } = await sb
+    .from('funcionarios')
+    .select('nome')
+    .eq('id', usuario.funcionario_id)
+    .maybeSingle();
+
+  return {
+    ok: true,
+    auth: {
+      usuario: usuario as UsuarioDb,
+      funcionarioNome: func?.nome || usuario.login,
+      terminal: sanitizeTerminal(terminalHeader),
+      token,
+    },
+  };
+}
+
+async function appendAudit(params: {
+  tabela: string;
+  operacao: string;
+  anterior: Record<string, unknown> | null;
+  novo: Record<string, unknown> | null;
+  usuario_id: number | null;
+  usuario_login: string | null;
+  terminal: string | null;
+}) {
+  try {
+    const sb = getSupabaseAdmin();
+    await sb.from('auditoria').insert({
+      tabela: params.tabela,
+      operacao: params.operacao,
+      anterior: params.anterior,
+      novo: params.novo,
+      usuario_id: params.usuario_id,
+      usuario_login: params.usuario_login,
+      terminal: params.terminal,
+    });
+  } catch (err) {
+    console.error('[Audit Insert Error]', err);
+  }
+}
+
+async function calcularResumoTurno(turnoId: number) {
+  const sb = getSupabaseAdmin();
+  const { data: turno, error: tErr } = await sb
+    .from('turnos')
+    .select('id, valor_inicial, status')
+    .eq('id', turnoId)
+    .single();
+  if (tErr || !turno) return null;
+
+  const { data: movs, error: mErr } = await sb
+    .from('movimentacoes_financeiras')
+    .select('tipo, valor')
+    .eq('turno_id', turnoId);
+  if (mErr) throw new Error('Erro ao calcular saldo do turno.');
+
+  let entradas = 0;
+  let vendas_planos = 0;
+  let retiradas = 0;
+  let ajustes = 0;
+  for (const m of movs || []) {
+    const val = Number(m.valor);
+    if (m.tipo === 'ENTRADA') entradas += val;
+    else if (m.tipo === 'VENDA_PLANO') vendas_planos += val;
+    else if (m.tipo === 'RETIRADA') retiradas += val;
+    else if (m.tipo === 'AJUSTE') ajustes += val;
+  }
+  const valor_inicial = Number(turno.valor_inicial);
+  const saldo_esperado = valor_inicial + entradas + vendas_planos - retiradas + ajustes;
+  return {
+    turnoStatus: turno.status as string,
+    valor_inicial,
+    entradas,
+    vendas_planos,
+    retiradas,
+    ajustes,
+    saldo_esperado,
+  };
+}
+
+function handleError(res: express.Response, err: unknown): void {
+  if (err instanceof z.ZodError) {
+    res.status(400).json({ error: err.issues[0]?.message || 'Dados inválidos.' });
+    return;
+  }
+  const msg = err instanceof Error ? err.message : 'Erro interno do servidor.';
+  if (msg.startsWith('CONFLICT:')) {
+    res.status(409).json({ error: msg.slice(9).trim() });
+    return;
+  }
+  if (msg.startsWith('BAD_REQUEST:')) {
+    res.status(400).json({ error: msg.slice(12).trim() });
+    return;
+  }
+  if (msg.startsWith('FORBIDDEN:')) {
+    res.status(403).json({ error: msg.slice(10).trim() });
+    return;
+  }
+  if (msg.startsWith('NOT_FOUND:')) {
+    res.status(404).json({ error: msg.slice(10).trim() });
+    return;
+  }
+  console.error('[API Error]', err);
+  res.status(500).json({ error: msg });
+}
+
+function mapPgError(error: { code?: string; message?: string }, fallback: string): Error {
+  if (error?.code === '23505') return new Error(`CONFLICT: ${fallback} (registro duplicado).`);
+  if (error?.code === '23514') return new Error(`BAD_REQUEST: ${error.message || fallback}`);
+  if (error?.code === 'P0001') return new Error(`CONFLICT: ${error.message || fallback}`);
+  return new Error(error?.message || fallback);
+}
+
+export function createApiApp(options?: {
+  getConnectedTerminals?: () => ConnectedTerminalInfo[];
+  onSyncBroadcast?: (reason: string, extra?: Record<string, unknown>) => void;
+}) {
+  const getTerminals = options?.getConnectedTerminals || (() => []);
+  const onWsSync = options?.onSyncBroadcast;
+
+  async function broadcastSync(reason: string, extra?: Record<string, unknown>) {
+    if (onWsSync) onWsSync(reason, extra);
+    if (isSupabaseAdminConfigured) {
+      try {
+        const sb = getSupabaseAdmin();
+        const ch = sb.channel('livro-digital-sync');
+        await ch.send({
+          type: 'broadcast',
+          event: 'sync',
+          payload: { reason, timestamp: new Date().toISOString(), ...extra },
+        });
+        await sb.removeChannel(ch);
+      } catch {
+        // Best-effort realtime broadcast
+      }
+    }
+  }
+
+  async function requireAuth(
+    req: AuthRequest,
+    res: express.Response,
+    next: express.NextFunction
+  ): Promise<void> {
+    if (!isSupabaseAdminConfigured) {
+      res.status(503).json({
+        error:
+          'Servidor aguardando configuração das variáveis SUPABASE_URL e SUPABASE_SERVICE_ROLE_KEY.',
+      });
+      return;
+    }
+    const header = req.headers.authorization || '';
+    const token = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
+    if (!token) {
+      res.status(401).json({ error: 'Sessão ausente. Faça login com sua conta Supabase.' });
+      return;
+    }
+    const result = await resolveSupabaseAuth(token, req.headers['x-terminal']);
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+    req.auth = result.auth;
+    next();
+  }
+
+  function requireRole(...allowed: Perfil[]) {
+    return (req: AuthRequest, res: express.Response, next: express.NextFunction): void => {
+      if (!req.auth) {
+        res.status(401).json({ error: 'Não autenticado.' });
+        return;
+      }
+      if (!allowed.includes(req.auth.usuario.perfil)) {
+        res.status(403).json({ error: 'Permissão insuficiente para esta operação.' });
+        return;
+      }
+      next();
+    };
+  }
+
+  const app = express();
+  app.set('trust proxy', 1);
+  app.disable('x-powered-by');
+  app.use(express.json({ limit: '8mb' }));
+
+  app.use((_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    next();
+  });
+
+  app.get('/api/status', (_req, res) => {
+    res.json({ supabaseConfigured: isSupabaseAdminConfigured });
+  });
+
+  app.get('/api/auth/me', requireAuth, (req: AuthRequest, res) => {
+    const { usuario, funcionarioNome, terminal } = req.auth!;
+    res.json({
+      usuario: {
+        id: usuario.id,
+        funcionario_id: usuario.funcionario_id,
+        funcionario_nome: funcionarioNome,
+        login: usuario.login,
+        perfil: usuario.perfil,
+        ativo: usuario.ativo,
+      },
+      terminal,
+    });
+  });
+
+  app.get('/api/state', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const sb = getSupabaseAdmin();
+      const [
+        funcRes,
+        usrRes,
+        cfgTurnosRes,
+        turnosRes,
+        itensRes,
+        regCheckRes,
+        movsRes,
+        vendasRes,
+        ocsRes,
+        anexosRes,
+        passRes,
+        pendRes,
+        cfgSysRes,
+      ] = await Promise.all([
+        sb.from('funcionarios').select('id, nome, ativo').order('id'),
+        sb.from('usuarios').select('id, funcionario_id, login, perfil, ativo').order('id'),
+        sb.from('configuracoes_turnos').select('id, nome, entrada, saida').order('id'),
+        sb.from('turnos').select('*').order('id', { ascending: false }).limit(200),
+        sb.from('itens_checklist').select('id, nome, ordem, ativo').order('ordem'),
+        sb.from('registros_checklist').select('*').order('id', { ascending: false }).limit(1000),
+        sb.from('movimentacoes_financeiras').select('*').order('id', { ascending: false }).limit(1000),
+        sb.from('vendas_planos').select('*'),
+        sb.from('ocorrencias').select('*').order('id', { ascending: false }).limit(500),
+        sb.from('anexos').select('*'),
+        sb.from('passagens_servico').select('*').order('id', { ascending: false }).limit(200),
+        sb.from('pendencias').select('*').order('id', { ascending: false }).limit(300),
+        sb.from('configuracoes_sistema').select('chave, valor'),
+      ]);
+
+      const firstErr =
+        funcRes.error ||
+        usrRes.error ||
+        cfgTurnosRes.error ||
+        turnosRes.error ||
+        itensRes.error ||
+        regCheckRes.error ||
+        movsRes.error ||
+        vendasRes.error ||
+        ocsRes.error ||
+        anexosRes.error ||
+        passRes.error ||
+        pendRes.error ||
+        cfgSysRes.error;
+      if (firstErr) throw new Error(firstErr.message);
+
+      const isPriv =
+        req.auth!.usuario.perfil === 'ADMINISTRADOR' ||
+        req.auth!.usuario.perfil === 'GERENCIA';
+
+      let auditoria: unknown[] = [];
+      let backups: unknown[] = [];
+      if (isPriv) {
+        const [audRes, bkpRes] = await Promise.all([
+          sb.from('auditoria').select('*').order('id', { ascending: false }).limit(500),
+          sb.from('backups').select('*').order('id', { ascending: false }).limit(100),
+        ]);
+        auditoria = audRes.data || [];
+        backups = bkpRes.data || [];
+      }
+
+      const funcMap = new Map((funcRes.data || []).map((f) => [f.id, f.nome]));
+      const vendaByMov = new Map((vendasRes.data || []).map((v) => [v.movimentacao_id, v]));
+      const anexosByOc = new Map<number, unknown[]>();
+      for (const a of anexosRes.data || []) {
+        const list = anexosByOc.get(a.ocorrencia_id) || [];
+        list.push(a);
+        anexosByOc.set(a.ocorrencia_id, list);
+      }
+      const configSistema: Record<string, string> = {};
+      for (const row of cfgSysRes.data || []) {
+        configSistema[row.chave] = row.valor;
+      }
+
+      res.json({
+        estabelecimento:
+          configSistema.estabelecimento || 'Livro Digital de Passagem de Serviço',
+        funcionarios: funcRes.data || [],
+        usuarios: (usrRes.data || []).map((u) => ({
+          id: u.id,
+          funcionario_id: u.funcionario_id,
+          funcionario_nome: funcMap.get(u.funcionario_id) || u.login,
+          login: u.login,
+          perfil: u.perfil,
+          ativo: u.ativo,
+        })),
+        configuracoes_turnos: (cfgTurnosRes.data || []).map((c) => ({
+          ...c,
+          entrada: String(c.entrada).slice(0, 5),
+          saida: String(c.saida).slice(0, 5),
+        })),
+        turnos: (turnosRes.data || []).map((t) => ({
+          ...t,
+          valor_inicial: Number(t.valor_inicial),
+          saldo_esperado: t.saldo_esperado !== null ? Number(t.saldo_esperado) : null,
+          valor_entregue: t.valor_entregue !== null ? Number(t.valor_entregue) : null,
+          diferenca: t.diferenca !== null ? Number(t.diferenca) : null,
+        })),
+        itens_checklist: itensRes.data || [],
+        registros_checklist: regCheckRes.data || [],
+        movimentacoes_financeiras: (movsRes.data || []).map((m) => {
+          const vp = vendaByMov.get(m.id);
+          return {
+            ...m,
+            valor: Number(m.valor),
+            venda_plano: vp
+              ? { cliente: vp.cliente, matricula: vp.matricula, plano: vp.plano }
+              : null,
+          };
+        }),
+        ocorrencias: (ocsRes.data || []).map((o) => ({
+          ...o,
+          anexos: anexosByOc.get(o.id) || [],
+        })),
+        passagens_servico: passRes.data || [],
+        pendencias: pendRes.data || [],
+        auditoria,
+        backups,
+        configuracoes_sistema: configSistema,
+        terminais_conectados: getTerminals(),
+      });
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  app.post('/api/turnos/abrir', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const schema = z.object({
+        data_operacao: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Data inválida.'),
+        configuracao_id: z.number().int().positive(),
+        valor_inicial: z.number().int().min(0),
+        entregue_por: z.number().int().positive().nullable().optional(),
+        observacoes: z.string().max(1500).nullable().optional(),
+      });
+      const data = schema.parse(req.body);
+      const { usuario, terminal } = req.auth!;
+      const sb = getSupabaseAdmin();
+
+      const { data: inserted, error } = await sb
+        .from('turnos')
+        .insert({
+          data_operacao: data.data_operacao,
+          configuracao_id: data.configuracao_id,
+          usuario_id: usuario.id,
+          status: 'ABERTO',
+          valor_inicial: data.valor_inicial,
+          entregue_por: data.entregue_por ?? null,
+          saldo_esperado: data.valor_inicial,
+          observacoes: data.observacoes?.trim() || null,
+          terminal,
+        })
+        .select('*')
+        .single();
+
+      if (error) throw mapPgError(error, 'Já existe um turno aberto para esta data e período');
+
+      await appendAudit({
+        tabela: 'turnos',
+        operacao: 'INSERT',
+        anterior: null,
+        novo: inserted as Record<string, unknown>,
+        usuario_id: usuario.id,
+        usuario_login: usuario.login,
+        terminal,
+      });
+
+      await broadcastSync('turno:aberto', { turno_id: inserted.id });
+      res.status(201).json(inserted);
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  app.post('/api/turnos/:id/encerrar', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const turnoId = Number(req.params.id);
+      if (!Number.isInteger(turnoId) || turnoId <= 0) {
+        res.status(400).json({ error: 'ID de turno inválido.' });
+        return;
+      }
+      const schema = z.object({
+        valor_entregue: z.number().int().min(0),
+        justificativa: z.string().max(1500).nullable().optional(),
+        observacoes_finais: z.string().max(2000).nullable().optional(),
+        pendencias_transmitidas: z.array(z.string().trim().min(1).max(500)).max(20).optional(),
+      });
+      const data = schema.parse(req.body);
+      const { usuario, terminal } = req.auth!;
+      const sb = getSupabaseAdmin();
+
+      const resumo = await calcularResumoTurno(turnoId);
+      if (!resumo) throw new Error('NOT_FOUND: Turno não encontrado.');
+      if (resumo.turnoStatus === 'ENCERRADO') {
+        throw new Error('CONFLICT: Este turno já foi encerrado anteriormente.');
+      }
+
+      const diferenca = data.valor_entregue - resumo.saldo_esperado;
+      const just = (data.justificativa || '').trim();
+      if (diferenca !== 0 && !just) {
+        throw new Error('BAD_REQUEST: Há divergência de caixa. Informe a justificativa obrigatória.');
+      }
+
+      const { data: atual, error: updateErr } = await sb
+        .from('turnos')
+        .update({
+          status: 'ENCERRADO',
+          encerrado_em: new Date().toISOString(),
+          saldo_esperado: resumo.saldo_esperado,
+          valor_entregue: data.valor_entregue,
+          diferenca,
+          justificativa: just || null,
+        })
+        .eq('id', turnoId)
+        .neq('status', 'ENCERRADO')
+        .select('*')
+        .single();
+
+      if (updateErr || !atual) {
+        throw mapPgError(
+          updateErr || { code: 'P0001', message: 'Turno já encerrado em outro terminal.' },
+          'Erro ao encerrar turno'
+        );
+      }
+
+      const { data: existingPass } = await sb
+        .from('passagens_servico')
+        .select('id')
+        .eq('turno_id', turnoId)
+        .maybeSingle();
+
+      if (!existingPass) {
+        await sb.from('passagens_servico').insert({
+          turno_id: turnoId,
+          entregue_por: usuario.id,
+          status: 'AGUARDANDO',
+          observacoes: data.observacoes_finais?.trim() || null,
+        });
+      }
+
+      if (data.pendencias_transmitidas && data.pendencias_transmitidas.length > 0) {
+        await sb.from('pendencias').insert(
+          data.pendencias_transmitidas.map((descricao) => ({
+            turno_id: turnoId,
+            descricao,
+          }))
+        );
+      }
+
+      await appendAudit({
+        tabela: 'turnos',
+        operacao: 'ENCERRAR',
+        anterior: { id: turnoId, status: resumo.turnoStatus },
+        novo: atual as Record<string, unknown>,
+        usuario_id: usuario.id,
+        usuario_login: usuario.login,
+        terminal,
+      });
+
+      await broadcastSync('turno:encerrado', { turno_id: turnoId });
+      res.json(atual);
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  app.post('/api/checklist', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const schema = z.object({
+        turno_id: z.number().int().positive(),
+        momento: z.enum(['ABERTURA', 'ENCERRAMENTO']),
+        itens: z
+          .array(
+            z.object({
+              item_id: z.number().int().positive(),
+              status: z.enum(['OK', 'COM_NOVIDADE', 'NAO_VERIFICADO', 'NAO_SE_APLICA']),
+              descricao: z.string().max(1000).nullable().optional(),
+            })
+          )
+          .min(1),
+      });
+      const data = schema.parse(req.body);
+      const { usuario, terminal } = req.auth!;
+      const sb = getSupabaseAdmin();
+
+      const { data: turno } = await sb
+        .from('turnos')
+        .select('id, status')
+        .eq('id', data.turno_id)
+        .single();
+      if (!turno) throw new Error('NOT_FOUND: Turno não encontrado.');
+      if (turno.status === 'ENCERRADO') {
+        throw new Error('CONFLICT: Turno encerrado não permite alterar checklist.');
+      }
+
+      const rows = data.itens.map((entry) => {
+        const desc = (entry.descricao || '').trim();
+        if (entry.status === 'COM_NOVIDADE' && !desc) {
+          throw new Error('BAD_REQUEST: Descreva a novidade para todos os itens marcados com novidade.');
+        }
+        return {
+          turno_id: data.turno_id,
+          item_id: entry.item_id,
+          momento: data.momento,
+          status: entry.status,
+          descricao: desc || null,
+          usuario_id: usuario.id,
+        };
+      });
+
+      const { error } = await sb
+        .from('registros_checklist')
+        .upsert(rows, { onConflict: 'turno_id,item_id,momento' });
+      if (error) throw mapPgError(error, 'Erro ao salvar checklist');
+
+      if (turno.status === 'ABERTO') {
+        await sb.from('turnos').update({ status: 'EM_ANDAMENTO' }).eq('id', data.turno_id);
+      }
+
+      await appendAudit({
+        tabela: 'registros_checklist',
+        operacao: 'SALVAR_CHECKLIST',
+        anterior: null,
+        novo: { turno_id: data.turno_id, momento: data.momento, itens: rows.length },
+        usuario_id: usuario.id,
+        usuario_login: usuario.login,
+        terminal,
+      });
+
+      await broadcastSync('checklist:atualizado', { turno_id: data.turno_id });
+      res.json({ ok: true });
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  app.post('/api/movimentacoes', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const schema = z.object({
+        operacao_id: z.string().uuid(),
+        turno_id: z.number().int().positive(),
+        tipo: z.enum(['ENTRADA', 'RETIRADA', 'VENDA_PLANO', 'AJUSTE']),
+        valor: z.number().int().refine((v) => v !== 0),
+        descricao: z.string().trim().min(2).max(400),
+        justificativa: z.string().max(1000).nullable().optional(),
+        venda_plano: z
+          .object({
+            cliente: z.string().trim().min(2).max(160),
+            matricula: z.string().trim().min(1).max(60),
+            plano: z.string().trim().min(2).max(120),
+          })
+          .optional(),
+      });
+      const data = schema.parse(req.body);
+      const { usuario, terminal } = req.auth!;
+      const sb = getSupabaseAdmin();
+
+      if (data.tipo !== 'AJUSTE' && data.valor <= 0) {
+        throw new Error('BAD_REQUEST: O valor deve ser positivo.');
+      }
+      if (data.tipo === 'AJUSTE' && !(data.justificativa || '').trim()) {
+        throw new Error('BAD_REQUEST: Ajuste financeiro exige justificativa.');
+      }
+      if (data.tipo === 'VENDA_PLANO' && !data.venda_plano) {
+        throw new Error('BAD_REQUEST: Informe os dados da venda do plano.');
+      }
+
+      const { data: dup } = await sb
+        .from('movimentacoes_financeiras')
+        .select('*')
+        .eq('operacao_id', data.operacao_id)
+        .maybeSingle();
+      if (dup) {
+        res.status(200).json({ movimentacao: dup, duplicate: true });
+        return;
+      }
+
+      const resumo = await calcularResumoTurno(data.turno_id);
+      if (!resumo) throw new Error('NOT_FOUND: Turno não encontrado.');
+      if (resumo.turnoStatus === 'ENCERRADO') {
+        throw new Error('CONFLICT: Turno encerrado não aceita movimentações.');
+      }
+      if (data.tipo === 'RETIRADA' && data.valor > resumo.saldo_esperado) {
+        throw new Error('BAD_REQUEST: Valor de retirada superior ao saldo disponível em caixa.');
+      }
+
+      const { data: mov, error: movErr } = await sb
+        .from('movimentacoes_financeiras')
+        .insert({
+          operacao_id: data.operacao_id,
+          turno_id: data.turno_id,
+          tipo: data.tipo,
+          valor: data.valor,
+          descricao: data.descricao,
+          justificativa: data.justificativa?.trim() || null,
+          usuario_id: usuario.id,
+          terminal,
+        })
+        .select('*')
+        .single();
+      if (movErr) throw mapPgError(movErr, 'Erro ao registrar movimentação');
+
+      if (data.tipo === 'VENDA_PLANO' && data.venda_plano) {
+        const { error: vpErr } = await sb.from('vendas_planos').insert({
+          movimentacao_id: mov.id,
+          cliente: data.venda_plano.cliente,
+          matricula: data.venda_plano.matricula,
+          plano: data.venda_plano.plano,
+        });
+        if (vpErr) throw mapPgError(vpErr, 'Erro ao registrar venda de plano');
+      }
+
+      const novoSaldo =
+        data.tipo === 'RETIRADA'
+          ? resumo.saldo_esperado - data.valor
+          : resumo.saldo_esperado + data.valor;
+
+      await sb
+        .from('turnos')
+        .update({
+          saldo_esperado: novoSaldo,
+          status: resumo.turnoStatus === 'ABERTO' ? 'EM_ANDAMENTO' : resumo.turnoStatus,
+        })
+        .eq('id', data.turno_id)
+        .neq('status', 'ENCERRADO');
+
+      await appendAudit({
+        tabela: 'movimentacoes_financeiras',
+        operacao: 'INSERT',
+        anterior: null,
+        novo: { ...(mov as Record<string, unknown>), saldo_apos: novoSaldo },
+        usuario_id: usuario.id,
+        usuario_login: usuario.login,
+        terminal,
+      });
+
+      await broadcastSync('movimentacao:criada', { turno_id: data.turno_id });
+      res.status(201).json({ movimentacao: mov, duplicate: false });
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  app.post('/api/ocorrencias', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const schema = z.object({
+        turno_id: z.number().int().positive(),
+        titulo: z.string().trim().min(3).max(180),
+        descricao: z.string().trim().min(5).max(4000),
+        categoria: z.string().trim().min(2).max(80),
+        gravidade: z.enum(['BAIXA', 'MEDIA', 'ALTA', 'CRITICA']),
+        envolvidos: z.string().max(600).nullable().optional(),
+        consequencias: z.string().max(1500).nullable().optional(),
+        providencias: z.string().max(2000).nullable().optional(),
+        responsavel_id: z.number().int().positive().nullable().optional(),
+      });
+      const data = schema.parse(req.body);
+      const { usuario, terminal } = req.auth!;
+      const sb = getSupabaseAdmin();
+
+      const { data: oc, error } = await sb
+        .from('ocorrencias')
+        .insert({
+          turno_id: data.turno_id,
+          titulo: data.titulo,
+          descricao: data.descricao,
+          categoria: data.categoria,
+          gravidade: data.gravidade,
+          envolvidos: data.envolvidos?.trim() || null,
+          consequencias: data.consequencias?.trim() || null,
+          providencias: data.providencias?.trim() || null,
+          situacao: 'PENDENTE',
+          responsavel_id: data.responsavel_id ?? null,
+          usuario_id: usuario.id,
+          versao: 1,
+        })
+        .select('*')
+        .single();
+      if (error) throw mapPgError(error, 'Erro ao registrar ocorrência');
+
+      await appendAudit({
+        tabela: 'ocorrencias',
+        operacao: 'INSERT',
+        anterior: null,
+        novo: oc as Record<string, unknown>,
+        usuario_id: usuario.id,
+        usuario_login: usuario.login,
+        terminal,
+      });
+
+      await broadcastSync('ocorrencia:criada', { ocorrencia_id: oc.id });
+      res.status(201).json(oc);
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  app.patch('/api/ocorrencias/:id', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const id = Number(req.params.id);
+      const schema = z.object({
+        versao: z.number().int().positive(),
+        situacao: z.enum(['PENDENTE', 'EM_ANDAMENTO', 'RESOLVIDA']).optional(),
+        providencias: z.string().max(2000).nullable().optional(),
+        consequencias: z.string().max(1500).nullable().optional(),
+        responsavel_id: z.number().int().positive().nullable().optional(),
+      });
+      const data = schema.parse(req.body);
+      const { usuario, terminal } = req.auth!;
+      const sb = getSupabaseAdmin();
+
+      const updateFields: Record<string, unknown> = { versao: data.versao + 1 };
+      if (data.situacao) updateFields.situacao = data.situacao;
+      if (data.providencias !== undefined) updateFields.providencias = data.providencias?.trim() || null;
+      if (data.consequencias !== undefined) updateFields.consequencias = data.consequencias?.trim() || null;
+      if (data.responsavel_id !== undefined) updateFields.responsavel_id = data.responsavel_id;
+
+      const { data: updated, error } = await sb
+        .from('ocorrencias')
+        .update(updateFields)
+        .eq('id', id)
+        .eq('versao', data.versao)
+        .select('*')
+        .maybeSingle();
+
+      if (error) throw mapPgError(error, 'Erro ao atualizar ocorrência');
+      if (!updated) {
+        throw new Error('CONFLICT: Esta ocorrência foi modificada em outro terminal. Atualize a tela.');
+      }
+
+      await appendAudit({
+        tabela: 'ocorrencias',
+        operacao: 'UPDATE',
+        anterior: { id, versao: data.versao },
+        novo: updated as Record<string, unknown>,
+        usuario_id: usuario.id,
+        usuario_login: usuario.login,
+        terminal,
+      });
+
+      await broadcastSync('ocorrencia:atualizada', { ocorrencia_id: id });
+      res.json(updated);
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  app.post('/api/ocorrencias/:id/anexos', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const id = Number(req.params.id);
+      const schema = z.object({
+        nome: z.string().trim().min(1).max(160),
+        mime: z.string().trim(),
+        base64: z.string().min(10),
+      });
+      const data = schema.parse(req.body);
+      if (!ALLOWED_UPLOAD_MIMES.has(data.mime)) {
+        throw new Error('BAD_REQUEST: Formato não permitido. Envie PNG, JPG, WEBP ou PDF.');
+      }
+      const buffer = Buffer.from(data.base64, 'base64');
+      if (buffer.length > MAX_UPLOAD_BYTES) {
+        throw new Error('BAD_REQUEST: Anexo deve ter no máximo 5 MB.');
+      }
+      const ext =
+        data.mime === 'image/png'
+          ? '.png'
+          : data.mime === 'image/webp'
+            ? '.webp'
+            : data.mime === 'application/pdf'
+              ? '.pdf'
+              : '.jpg';
+      const storedName = `oc_${id}_${Date.now()}_${crypto.randomBytes(6).toString('hex')}${ext}`;
+      const sb = getSupabaseAdmin();
+
+      const { error: upErr } = await sb.storage
+        .from(STORAGE_BUCKET)
+        .upload(storedName, buffer, { contentType: data.mime, upsert: false });
+      if (upErr) throw new Error(`Erro ao enviar para Supabase Storage: ${upErr.message}`);
+
+      const safeOriginal = path.basename(data.nome).replace(/[^a-zA-Z0-9._-]/g, '_');
+      const { data: rec, error: insErr } = await sb
+        .from('anexos')
+        .insert({
+          ocorrencia_id: id,
+          nome: safeOriginal,
+          caminho: storedName,
+          mime: data.mime,
+          tamanho: buffer.length,
+        })
+        .select('*')
+        .single();
+      if (insErr) throw mapPgError(insErr, 'Erro ao registrar anexo');
+
+      await broadcastSync('ocorrencia:anexo', { ocorrencia_id: id });
+      res.status(201).json(rec);
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  app.get('/api/anexos/:filename', requireAuth, async (req, res) => {
+    try {
+      const safeName = path.basename(String(req.params.filename || ''));
+      const sb = getSupabaseAdmin();
+      const { data: blob, error } = await sb.storage.from(STORAGE_BUCKET).download(safeName);
+      if (error || !blob) {
+        res.status(404).json({ error: 'Anexo não encontrado no Storage.' });
+        return;
+      }
+      const { data: rec } = await sb.from('anexos').select('mime, nome').eq('caminho', safeName).maybeSingle();
+      if (rec?.mime) res.setHeader('Content-Type', rec.mime);
+      res.setHeader('Content-Disposition', `attachment; filename="${rec?.nome || safeName}"`);
+      res.send(Buffer.from(await blob.arrayBuffer()));
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  app.post('/api/passagens/:turnoId/confirmar', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const turnoId = Number(req.params.turnoId);
+      const schema = z.object({
+        status: z.enum(['RECEBIDA', 'RECEBIDA_COM_RESSALVAS']),
+        ressalvas: z.string().max(2000).nullable().optional(),
+      });
+      const data = schema.parse(req.body);
+      const { usuario, terminal } = req.auth!;
+      const sb = getSupabaseAdmin();
+
+      if (data.status === 'RECEBIDA_COM_RESSALVAS' && !(data.ressalvas || '').trim()) {
+        throw new Error('BAD_REQUEST: Descreva as ressalvas ao confirmar.');
+      }
+
+      const { data: pass } = await sb
+        .from('passagens_servico')
+        .select('*')
+        .eq('turno_id', turnoId)
+        .maybeSingle();
+      if (!pass) throw new Error('NOT_FOUND: Passagem não encontrada.');
+      if (pass.status !== 'AGUARDANDO') {
+        throw new Error('CONFLICT: Esta passagem já foi confirmada e está bloqueada.');
+      }
+      if (pass.entregue_por === usuario.id) {
+        throw new Error('FORBIDDEN: O recebimento deve ser confirmado por outro funcionário.');
+      }
+
+      const { data: updated, error } = await sb
+        .from('passagens_servico')
+        .update({
+          recebido_por: usuario.id,
+          status: data.status,
+          ressalvas: data.ressalvas?.trim() || null,
+          recebida_em: new Date().toISOString(),
+        })
+        .eq('turno_id', turnoId)
+        .eq('status', 'AGUARDANDO')
+        .select('*')
+        .single();
+      if (error) throw mapPgError(error, 'Erro ao confirmar passagem');
+
+      await appendAudit({
+        tabela: 'passagens_servico',
+        operacao: 'CONFIRMAR_RECEBIMENTO',
+        anterior: pass as Record<string, unknown>,
+        novo: updated as Record<string, unknown>,
+        usuario_id: usuario.id,
+        usuario_login: usuario.login,
+        terminal,
+      });
+
+      await broadcastSync('passagem:confirmada', { turno_id: turnoId });
+      res.json(updated);
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  app.post('/api/pendencias/:id/resolver', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const id = Number(req.params.id);
+      const { usuario, terminal } = req.auth!;
+      const sb = getSupabaseAdmin();
+      const { data: updated, error } = await sb
+        .from('pendencias')
+        .update({
+          resolvida_em: new Date().toISOString(),
+          resolvida_por: usuario.id,
+        })
+        .eq('id', id)
+        .is('resolvida_em', null)
+        .select('*')
+        .maybeSingle();
+      if (error) throw mapPgError(error, 'Erro ao resolver pendência');
+      if (!updated) throw new Error('CONFLICT: Pendência já resolvida ou não encontrada.');
+
+      await appendAudit({
+        tabela: 'pendencias',
+        operacao: 'RESOLVER',
+        anterior: { id, resolvida_em: null },
+        novo: updated as Record<string, unknown>,
+        usuario_id: usuario.id,
+        usuario_login: usuario.login,
+        terminal,
+      });
+
+      await broadcastSync('pendencia:resolvida', { pendencia_id: id });
+      res.json(updated);
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  app.post('/api/admin/usuarios', requireAuth, requireRole('ADMINISTRADOR'), async (req: AuthRequest, res) => {
+    try {
+      const schema = z.object({
+        nome: z.string().trim().min(2).max(120),
+        login: z.string().trim().toLowerCase().min(3).max(100),
+        email: z.string().email().optional(),
+        senha: z.string().min(6).max(128),
+        perfil: z.enum(['ADMINISTRADOR', 'GERENCIA', 'FUNCIONARIO']),
+      });
+      const data = schema.parse(req.body);
+      const sb = getSupabaseAdmin();
+      const email = (
+        data.email || (data.login.includes('@') ? data.login : `${data.login}@livrodigital.local`)
+      ).trim();
+
+      const { data: createdAuth, error: authErr } = await sb.auth.admin.createUser({
+        email,
+        password: data.senha,
+        email_confirm: true,
+      });
+      if (authErr || !createdAuth?.user) {
+        throw new Error(`BAD_REQUEST: ${authErr?.message || 'Erro ao criar conta no Supabase Auth.'}`);
+      }
+
+      const { data: func, error: fErr } = await sb
+        .from('funcionarios')
+        .insert({ nome: data.nome, ativo: true })
+        .select('*')
+        .single();
+      if (fErr) throw mapPgError(fErr, 'Erro ao criar funcionário');
+
+      const { data: usr, error: uErr } = await sb
+        .from('usuarios')
+        .insert({
+          funcionario_id: func.id,
+          auth_id: createdAuth.user.id,
+          login: data.login,
+          perfil: data.perfil,
+          ativo: true,
+        })
+        .select('*')
+        .single();
+      if (uErr) throw mapPgError(uErr, 'Erro ao vincular usuário');
+
+      await appendAudit({
+        tabela: 'usuarios',
+        operacao: 'INSERT',
+        anterior: null,
+        novo: { id: usr.id, login: usr.login, perfil: usr.perfil, email },
+        usuario_id: req.auth!.usuario.id,
+        usuario_login: req.auth!.usuario.login,
+        terminal: req.auth!.terminal,
+      });
+
+      await broadcastSync('admin:usuarios');
+      res.status(201).json({ ...usr, funcionario_nome: func.nome });
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  app.patch('/api/admin/usuarios/:id', requireAuth, requireRole('ADMINISTRADOR'), async (req: AuthRequest, res) => {
+    try {
+      const id = Number(req.params.id);
+      const schema = z.object({
+        perfil: z.enum(['ADMINISTRADOR', 'GERENCIA', 'FUNCIONARIO']).optional(),
+        ativo: z.boolean().optional(),
+      });
+      const data = schema.parse(req.body);
+      if (id === req.auth!.usuario.id && data.ativo === false) {
+        throw new Error('BAD_REQUEST: Você não pode desativar seu próprio usuário.');
+      }
+      const sb = getSupabaseAdmin();
+      const { data: updated, error } = await sb
+        .from('usuarios')
+        .update(data)
+        .eq('id', id)
+        .select('*')
+        .single();
+      if (error) throw mapPgError(error, 'Erro ao atualizar usuário');
+
+      await broadcastSync('admin:usuarios');
+      res.json(updated);
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  app.post('/api/admin/config-turnos', requireAuth, requireRole('ADMINISTRADOR'), async (req: AuthRequest, res) => {
+    try {
+      const schema = z.object({
+        nome: z.string().trim().min(2).max(80),
+        entrada: z.string().regex(/^\d{2}:\d{2}$/),
+        saida: z.string().regex(/^\d{2}:\d{2}$/),
+      });
+      const data = schema.parse(req.body);
+      const sb = getSupabaseAdmin();
+      const { data: rec, error } = await sb
+        .from('configuracoes_turnos')
+        .insert(data)
+        .select('*')
+        .single();
+      if (error) throw mapPgError(error, 'Erro ao salvar turno');
+      await broadcastSync('admin:config-turnos');
+      res.json(rec);
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  app.post('/api/admin/itens-checklist', requireAuth, requireRole('ADMINISTRADOR'), async (req: AuthRequest, res) => {
+    try {
+      const schema = z.object({
+        id: z.number().int().positive().optional(),
+        nome: z.string().trim().min(2).max(100),
+        ordem: z.number().int().min(0).max(999),
+        ativo: z.boolean().optional(),
+      });
+      const data = schema.parse(req.body);
+      const sb = getSupabaseAdmin();
+      if (data.id) {
+        const { data: rec, error } = await sb
+          .from('itens_checklist')
+          .update({ nome: data.nome, ordem: data.ordem, ativo: data.ativo ?? true })
+          .eq('id', data.id)
+          .select('*')
+          .single();
+        if (error) throw mapPgError(error, 'Erro ao atualizar item');
+        await broadcastSync('admin:checklist');
+        res.json(rec);
+        return;
+      }
+      const { data: rec, error } = await sb
+        .from('itens_checklist')
+        .insert({ nome: data.nome, ordem: data.ordem, ativo: data.ativo ?? true })
+        .select('*')
+        .single();
+      if (error) throw mapPgError(error, 'Erro ao adicionar item');
+      await broadcastSync('admin:checklist');
+      res.json(rec);
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  app.patch('/api/admin/config-sistema', requireAuth, requireRole('ADMINISTRADOR'), async (req: AuthRequest, res) => {
+    try {
+      const schema = z.object({
+        estabelecimento: z.string().trim().min(2).max(120).optional(),
+        backup_retencao_dias: z.string().regex(/^\d{1,3}$/).optional(),
+      });
+      const data = schema.parse(req.body);
+      const sb = getSupabaseAdmin();
+      const entries = Object.entries(data).filter(([, v]) => v !== undefined);
+      if (entries.length > 0) {
+        await sb
+          .from('configuracoes_sistema')
+          .upsert(entries.map(([chave, valor]) => ({ chave, valor: String(valor) })));
+      }
+      await broadcastSync('admin:config-sistema');
+      res.json({ ok: true });
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  app.post('/api/admin/backups', requireAuth, requireRole('ADMINISTRADOR'), async (req: AuthRequest, res) => {
+    try {
+      const sb = getSupabaseAdmin();
+      const tables = [
+        'funcionarios',
+        'usuarios',
+        'configuracoes_turnos',
+        'turnos',
+        'itens_checklist',
+        'registros_checklist',
+        'movimentacoes_financeiras',
+        'vendas_planos',
+        'ocorrencias',
+        'anexos',
+        'passagens_servico',
+        'pendencias',
+        'configuracoes_sistema',
+      ];
+      const snapshot: Record<string, unknown> = {};
+      for (const tbl of tables) {
+        const { data } = await sb.from(tbl).select('*');
+        snapshot[tbl] = data || [];
+      }
+      const payload = Buffer.from(
+        JSON.stringify({ gerado_em: new Date().toISOString(), dados: snapshot }, null, 2),
+        'utf-8'
+      );
+      const sha256 = crypto.createHash('sha256').update(payload).digest('hex');
+      const fileName = `backups/backup_manual_${new Date().toISOString().replace(/[:.]/g, '-')}.json`;
+
+      const { error: upErr } = await sb.storage
+        .from(STORAGE_BUCKET)
+        .upload(fileName, payload, { contentType: 'application/json', upsert: false });
+      if (upErr) throw new Error(`Erro ao salvar backup no Storage: ${upErr.message}`);
+
+      const { data: meta, error: mErr } = await sb
+        .from('backups')
+        .insert({
+          arquivo: fileName,
+          tamanho_bytes: payload.length,
+          sha256,
+          verificado: true,
+          origem: 'MANUAL',
+        })
+        .select('*')
+        .single();
+      if (mErr) throw mapPgError(mErr, 'Erro ao registrar backup');
+
+      await broadcastSync('admin:backups');
+      res.status(201).json(meta);
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  app.get('/api/admin/backups/download', requireAuth, requireRole('ADMINISTRADOR'), async (req, res) => {
+    try {
+      const raw = String(req.query.arquivo || '');
+      const safeName = raw.replace(/\.\./g, '').replace(/^\/+/, '');
+      if (!safeName.startsWith('backups/')) {
+        res.status(400).json({ error: 'Caminho de backup inválido.' });
+        return;
+      }
+      const sb = getSupabaseAdmin();
+      const { data: blob, error } = await sb.storage.from(STORAGE_BUCKET).download(safeName);
+      if (error || !blob) {
+        res.status(404).json({ error: 'Backup não encontrado no Storage.' });
+        return;
+      }
+      res.setHeader('Content-Type', 'application/json');
+      res.setHeader('Content-Disposition', `attachment; filename="${path.basename(safeName)}"`);
+      res.send(Buffer.from(await blob.arrayBuffer()));
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  app.get('/api/admin/backups/verificar', requireAuth, requireRole('ADMINISTRADOR'), async (req, res) => {
+    try {
+      const raw = String(req.query.arquivo || '');
+      const safeName = raw.replace(/\.\./g, '').replace(/^\/+/, '');
+      if (!safeName.startsWith('backups/')) {
+        res.status(400).json({ error: 'Caminho de backup inválido.' });
+        return;
+      }
+      const sb = getSupabaseAdmin();
+      const { data: blob, error } = await sb.storage.from(STORAGE_BUCKET).download(safeName);
+      if (error || !blob) {
+        res.status(404).json({ error: 'Backup não encontrado.' });
+        return;
+      }
+      const actual = crypto.createHash('sha256').update(Buffer.from(await blob.arrayBuffer())).digest('hex');
+      const { data: meta } = await sb.from('backups').select('sha256').eq('arquivo', safeName).maybeSingle();
+      res.json({ arquivo: safeName, integro: meta ? meta.sha256 === actual : true, sha256: actual });
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  app.get('/api/admin/schema-sql', requireAuth, requireRole('ADMINISTRADOR'), (_req, res) => {
+    const sqlPath = path.resolve(process.cwd(), 'supabase/migrations/0001_initial_schema.sql');
+    if (!fs.existsSync(sqlPath)) {
+      res.status(404).json({ error: 'Arquivo SQL não encontrado.' });
+      return;
+    }
+    res.type('text/plain; charset=utf-8').send(fs.readFileSync(sqlPath, 'utf-8'));
+  });
+
+  app.use('/api', (_req, res) => {
+    res.status(404).json({ error: 'Endpoint não encontrado.' });
+  });
+
+  return app;
+}

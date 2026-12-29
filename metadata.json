@@ -1,0 +1,6 @@
+{
+  "name": "Livro Digital de Passagem de Serviço",
+  "description": "Sistema corporativo em tempo real para gestão de turnos, checklist de materiais, controle financeiro de caixa, registro de ocorrências, passagem de serviço, relatórios e auditoria.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
