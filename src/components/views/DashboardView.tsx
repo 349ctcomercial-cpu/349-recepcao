@@ -117,6 +117,36 @@ export function DashboardView({ state, turnoAtivo, onNavigate }: DashboardViewPr
 
   return (
     <div className="space-y-6">
+      <div className="bg-white dark:bg-[#1B1336] border border-[#E4E1F0] dark:border-[#2F2357] rounded-xl p-4 flex flex-col md:flex-row md:items-center justify-between gap-3">
+        <div className="text-xs text-slate-600 dark:text-slate-300">
+          <span className="font-semibold text-slate-900 dark:text-white mr-1.5">Resumo do dia:</span>
+          acompanhe aqui o turno aberto, o saldo em gaveta, pendências e passagens de serviço da 349 CT Academia.
+        </div>
+        <div className="flex flex-wrap gap-2 text-xs shrink-0">
+          <button
+            type="button"
+            onClick={() => onNavigate('financeiro')}
+            className="px-3 py-1.5 rounded-lg border border-[#DFDCEB] dark:border-[#372866] hover:bg-[#F7F5FC] dark:hover:bg-[#261B4B] font-medium cursor-pointer"
+          >
+            Lançar caixa
+          </button>
+          <button
+            type="button"
+            onClick={() => onNavigate('ocorrencias')}
+            className="px-3 py-1.5 rounded-lg border border-[#DFDCEB] dark:border-[#372866] hover:bg-[#F7F5FC] dark:hover:bg-[#261B4B] font-medium cursor-pointer"
+          >
+            Nova ocorrência
+          </button>
+          <button
+            type="button"
+            onClick={() => onNavigate('passagem')}
+            className="px-3 py-1.5 rounded-lg bg-[#362569] hover:bg-[#2A1C54] dark:bg-[#E4FE43] dark:hover:bg-[#d5f132] text-white dark:text-[#1D123D] font-semibold cursor-pointer"
+          >
+            Passagens
+          </button>
+        </div>
+      </div>
+
       {/* KPI Strip */}
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
         <div className="bg-white dark:bg-[#1B1336] border border-[#E4E1F0] dark:border-[#2F2357] rounded-xl p-5 flex flex-col justify-between">

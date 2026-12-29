@@ -1,4 +1,14 @@
-import { CheckCircle2, Lock, Plus, Trash2 } from 'lucide-react';
+import {
+  AlertCircle,
+  AlertTriangle,
+  ArrowRight,
+  CheckCircle2,
+  ClipboardList,
+  Lock,
+  Plus,
+  Trash2,
+  Wallet,
+} from 'lucide-react';
 import React, { useMemo, useState } from 'react';
 import { apiRequest } from '../../lib/api';
 import {
@@ -10,7 +20,7 @@ import {
   parseBRLToCentavos,
   todayISO,
 } from '../../lib/format';
-import type { AppStatePayload, Turno, UsuarioPublico } from '../../types/domain';
+import type { AppStatePayload, Turno, UsuarioPublico, ViewRoute } from '../../types/domain';
 
 interface TurnoViewProps {
   state: AppStatePayload;
@@ -19,6 +29,7 @@ interface TurnoViewProps {
   onSelectTurno: (id: number) => void;
   onRefresh: () => Promise<void>;
   onNotify: (msg: string, type?: 'ok' | 'err') => void;
+  onNavigate?: (route: ViewRoute) => void;
 }
 
 export function TurnoView({
@@ -28,6 +39,7 @@ export function TurnoView({
   onSelectTurno,
   onRefresh,
   onNotify,
+  onNavigate,
 }: TurnoViewProps) {
   const [dataOp, setDataOp] = useState(todayISO());
   const [configId, setConfigId] = useState<number>(state.configuracoes_turnos[0]?.id || 1);
@@ -35,6 +47,7 @@ export function TurnoView({
   const [entreguePor, setEntreguePor] = useState<string>('');
   const [obsIniciais, setObsIniciais] = useState('');
   const [submittingOpen, setSubmittingOpen] = useState(false);
+  const [openError, setOpenError] = useState<string | null>(null);
 
   // Closing shift state
   const [valorEntregue, setValorEntregue] = useState('');
@@ -44,6 +57,7 @@ export function TurnoView({
   const [pendencias, setPendencias] = useState<string[]>([]);
   const [confirmCloseModal, setConfirmCloseModal] = useState(false);
   const [submittingClose, setSubmittingClose] = useState(false);
+  const [closeError, setCloseError] = useState<string | null>(null);
 
   const resumoAtivo = useMemo(() => {
     if (!turnoAtivo) return null;
@@ -59,9 +73,12 @@ export function TurnoView({
 
   async function handleAbrirTurno(e: React.FormEvent) {
     e.preventDefault();
+    setOpenError(null);
     const centavos = parseBRLToCentavos(valorInicial);
     if (centavos === null || centavos < 0) {
-      onNotify('Informe um valor inicial válido em reais (ex.: 150,00).', 'err');
+      const msg = 'Informe um valor inicial válido em reais (ex.: 150,00).';
+      setOpenError(msg);
+      onNotify(msg, 'err');
       return;
     }
     setSubmittingOpen(true);
@@ -79,9 +96,11 @@ export function TurnoView({
       setObsIniciais('');
       onSelectTurno(criado.id);
       await onRefresh();
-      onNotify(`Turno #${criado.id} aberto com sucesso.`, 'ok');
+      onNotify(`Turno #${criado.id} aberto com sucesso! Agora você já pode lançar Caixa, Checklist e Ocorrências.`, 'ok');
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Erro ao abrir turno.', 'err');
+      const msg = err instanceof Error ? err.message : 'Erro ao abrir turno.';
+      setOpenError(msg);
+      onNotify(msg, 'err');
     } finally {
       setSubmittingOpen(false);
     }
@@ -94,17 +113,40 @@ export function TurnoView({
     setPendenciaInput('');
   }
 
-  async function handleEncerrarTurno() {
-    if (!turnoAtivo || !resumoAtivo) return;
+  function preencherSaldoEsperado() {
+    if (!resumoAtivo) return;
+    const formatted = (resumoAtivo.saldo_esperado / 100).toFixed(2).replace('.', ',');
+    setValorEntregue(formatted);
+    setCloseError(null);
+  }
+
+  function abrirConfirmacaoEncerramento() {
+    setCloseError(null);
     if (valorEntregueCentavos === null || valorEntregueCentavos < 0) {
-      onNotify('Informe o valor efetivamente entregue em dinheiro.', 'err');
+      const msg = 'Informe quanto dinheiro foi contado na gaveta ao encerrar.';
+      setCloseError(msg);
       return;
     }
     if (diferencaPrevista !== 0 && !justificativa.trim()) {
-      onNotify('Há divergência de caixa. Preencha a justificativa obrigatória.', 'err');
+      const msg = 'Existe diferença entre o saldo esperado e o entregue. Preencha a justificativa abaixo antes de encerrar.';
+      setCloseError(msg);
+      return;
+    }
+    setConfirmCloseModal(true);
+  }
+
+  async function handleEncerrarTurno() {
+    if (!turnoAtivo || !resumoAtivo) return;
+    if (valorEntregueCentavos === null || valorEntregueCentavos < 0) {
+      setCloseError('Informe o valor efetivamente entregue em dinheiro.');
+      return;
+    }
+    if (diferencaPrevista !== 0 && !justificativa.trim()) {
+      setCloseError('Há divergência de caixa. Preencha a justificativa obrigatória.');
       return;
     }
     setSubmittingClose(true);
+    setCloseError(null);
     try {
       await apiRequest(`/api/turnos/${turnoAtivo.id}/encerrar`, {
         method: 'POST',
@@ -121,9 +163,12 @@ export function TurnoView({
       setObsFinais('');
       setPendencias([]);
       await onRefresh();
-      onNotify('Turno encerrado e passagem de serviço gerada.', 'ok');
+      onNotify('Turno encerrado! A passagem foi criada para o próximo funcionário confirmar.', 'ok');
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Erro ao encerrar turno.', 'err');
+      const msg = err instanceof Error ? err.message : 'Erro ao encerrar turno.';
+      setCloseError(msg);
+      onNotify(msg, 'err');
+      setConfirmCloseModal(false);
     } finally {
       setSubmittingClose(false);
     }
@@ -140,6 +185,79 @@ export function TurnoView({
 
   return (
     <div className="space-y-6">
+      {/* Step-by-step orientation strip */}
+      <section className="bg-white dark:bg-[#1B1336] border border-[#E4E1F0] dark:border-[#2F2357] rounded-xl p-5">
+        <div className="text-sm font-semibold text-slate-900 dark:text-white mb-2">
+          Como funciona a rotina do turno
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs text-slate-600 dark:text-slate-300">
+          <div className="p-3 rounded-lg bg-[#F7F5FC] dark:bg-[#140E2A] border border-[#E4E1F0] dark:border-[#2F2357]">
+            <div className="font-semibold text-[#362569] dark:text-[#E4FE43]">1. Abrir turno</div>
+            <p className="mt-1 leading-relaxed">
+              Informe o período e o dinheiro inicial recebido na gaveta (troco).
+            </p>
+          </div>
+          <div className="p-3 rounded-lg bg-[#F7F5FC] dark:bg-[#140E2A] border border-[#E4E1F0] dark:border-[#2F2357]">
+            <div className="font-semibold text-[#362569] dark:text-[#E4FE43]">2. Registrar o dia</div>
+            <p className="mt-1 leading-relaxed">
+              Lance entradas/retiradas no Caixa, faça o Checklist e anote Ocorrências.
+            </p>
+          </div>
+          <div className="p-3 rounded-lg bg-[#F7F5FC] dark:bg-[#140E2A] border border-[#E4E1F0] dark:border-[#2F2357]">
+            <div className="font-semibold text-[#362569] dark:text-[#E4FE43]">3. Encerrar turno</div>
+            <p className="mt-1 leading-relaxed">
+              Conte o caixa físico, deixe recados/pendências e clique em encerrar.
+            </p>
+          </div>
+          <div className="p-3 rounded-lg bg-[#F7F5FC] dark:bg-[#140E2A] border border-[#E4E1F0] dark:border-[#2F2357]">
+            <div className="font-semibold text-[#362569] dark:text-[#E4FE43]">4. Confirmar passagem</div>
+            <p className="mt-1 leading-relaxed">
+              Quem assumir entra com o próprio login e confirma o recebimento na aba Passagem.
+            </p>
+          </div>
+        </div>
+
+        {turnoAtivo && onNavigate && (
+          <div className="mt-4 pt-3 border-t border-[#EEEBF6] dark:border-[#281E4A] flex flex-wrap items-center gap-2 text-xs">
+            <span className="text-slate-500 dark:text-slate-400 mr-1">
+              Ir direto com o turno #{turnoAtivo.id}:
+            </span>
+            <button
+              type="button"
+              onClick={() => onNavigate('financeiro')}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#DFDCEB] dark:border-[#372866] hover:bg-[#F7F5FC] dark:hover:bg-[#261B4B] font-medium cursor-pointer"
+            >
+              <Wallet className="w-3.5 h-3.5 text-[#4E3596] dark:text-[#E4FE43]" />
+              <span>Lançar Caixa</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate('checklist')}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#DFDCEB] dark:border-[#372866] hover:bg-[#F7F5FC] dark:hover:bg-[#261B4B] font-medium cursor-pointer"
+            >
+              <ClipboardList className="w-3.5 h-3.5 text-[#4E3596] dark:text-[#E4FE43]" />
+              <span>Fazer Checklist</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate('ocorrencias')}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#DFDCEB] dark:border-[#372866] hover:bg-[#F7F5FC] dark:hover:bg-[#261B4B] font-medium cursor-pointer"
+            >
+              <AlertTriangle className="w-3.5 h-3.5 text-[#4E3596] dark:text-[#E4FE43]" />
+              <span>Registrar Problema</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate('passagem')}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#DFDCEB] dark:border-[#372866] hover:bg-[#F7F5FC] dark:hover:bg-[#261B4B] font-medium cursor-pointer"
+            >
+              <span>Ver Passagens</span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
+      </section>
+
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* Open New Shift */}
         <section className="bg-white dark:bg-[#1B1336] border border-[#E4E1F0] dark:border-[#2F2357] rounded-xl p-6">
@@ -148,10 +266,17 @@ export function TurnoView({
               Abrir novo turno
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-              Responsável automático: <span className="font-medium">{usuario.funcionario_nome}</span>.
-              O servidor bloqueia turnos duplicados na mesma data e período.
+              Responsável logado: <strong className="text-slate-800 dark:text-slate-200">{usuario.funcionario_nome}</strong>.
+              Não é permitido abrir dois turnos iguais na mesma data e período.
             </p>
           </div>
+
+          {openError && (
+            <div className="mb-4 flex items-start gap-2 p-3 rounded-lg bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900/60 text-xs text-red-700 dark:text-red-300">
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+              <span>{openError}</span>
+            </div>
+          )}
 
           <form onSubmit={handleAbrirTurno} className="space-y-4">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -164,7 +289,7 @@ export function TurnoView({
                   required
                   value={dataOp}
                   onChange={(e) => setDataOp(e.target.value)}
-                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#DFDCEB] dark:border-[#372866] bg-white dark:bg-[#140E2A] focus:outline-none focus:ring-2 focus:ring-blue-600/30"
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#DFDCEB] dark:border-[#372866] bg-white dark:bg-[#140E2A] focus:outline-none focus:ring-2 focus:ring-[#4E3596]/30"
                 />
               </div>
 
@@ -175,7 +300,7 @@ export function TurnoView({
                 <select
                   value={configId}
                   onChange={(e) => setConfigId(Number(e.target.value))}
-                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#DFDCEB] dark:border-[#372866] bg-white dark:bg-[#140E2A] focus:outline-none focus:ring-2 focus:ring-blue-600/30"
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#DFDCEB] dark:border-[#372866] bg-white dark:bg-[#140E2A] focus:outline-none focus:ring-2 focus:ring-[#4E3596]/30"
                 >
                   {state.configuracoes_turnos.map((c) => (
                     <option key={c.id} value={c.id}>
@@ -189,7 +314,7 @@ export function TurnoView({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
                 <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-                  Assunção de caixa (R$)
+                  Dinheiro inicial na gaveta (R$)
                 </label>
                 <input
                   type="text"
@@ -198,18 +323,21 @@ export function TurnoView({
                   value={valorInicial}
                   onChange={(e) => setValorInicial(e.target.value)}
                   placeholder="150,00"
-                  className="w-full px-3 py-2 text-sm font-mono tabular-nums rounded-lg border border-[#DFDCEB] dark:border-[#372866] bg-white dark:bg-[#140E2A] focus:outline-none focus:ring-2 focus:ring-blue-600/30"
+                  className="w-full px-3 py-2 text-sm font-mono tabular-nums rounded-lg border border-[#DFDCEB] dark:border-[#372866] bg-white dark:bg-[#140E2A] focus:outline-none focus:ring-2 focus:ring-[#4E3596]/30"
                 />
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
+                  Fundo de troco contado ao começar.
+                </p>
               </div>
 
               <div>
                 <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-                  Caixa entregue por
+                  Caixa recebido de (opcional)
                 </label>
                 <select
                   value={entreguePor}
                   onChange={(e) => setEntreguePor(e.target.value)}
-                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#DFDCEB] dark:border-[#372866] bg-white dark:bg-[#140E2A] focus:outline-none focus:ring-2 focus:ring-blue-600/30"
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#DFDCEB] dark:border-[#372866] bg-white dark:bg-[#140E2A] focus:outline-none focus:ring-2 focus:ring-[#4E3596]/30"
                 >
                   <option value="">Não especificado</option>
                   {state.funcionarios
@@ -225,14 +353,14 @@ export function TurnoView({
 
             <div>
               <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-                Observações iniciais
+                Observações ao abrir (opcional)
               </label>
               <textarea
-                rows={3}
+                rows={2}
                 value={obsIniciais}
                 onChange={(e) => setObsIniciais(e.target.value)}
-                placeholder="Condições encontradas ao assumir o serviço..."
-                className="w-full px-3 py-2 text-sm rounded-lg border border-[#DFDCEB] dark:border-[#372866] bg-white dark:bg-[#140E2A] focus:outline-none focus:ring-2 focus:ring-blue-600/30"
+                placeholder="Ex.: Recebi recepção organizada, sem pendências urgentes..."
+                className="w-full px-3 py-2 text-sm rounded-lg border border-[#DFDCEB] dark:border-[#372866] bg-white dark:bg-[#140E2A] focus:outline-none focus:ring-2 focus:ring-[#4E3596]/30"
               />
             </div>
 
@@ -251,18 +379,29 @@ export function TurnoView({
         <section className="bg-white dark:bg-[#1B1336] border border-[#E4E1F0] dark:border-[#2F2357] rounded-xl p-6">
           <div className="mb-5">
             <h2 className="text-base font-semibold text-slate-900 dark:text-white">
-              Encerramento do turno selecionado
+              Encerrar turno ativo
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-              O saldo esperado é apurado exclusivamente pelo servidor. Após encerrado, o turno é
-              bloqueado contra alterações.
+              O saldo esperado soma automaticamente o dinheiro inicial + entradas + vendas de plano - retiradas + ajustes.
+              Após encerrar, o turno fica travado para edição.
             </p>
           </div>
 
+          {closeError && (
+            <div className="mb-4 flex items-start gap-2 p-3 rounded-lg bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900/60 text-xs text-red-700 dark:text-red-300">
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+              <span>{closeError}</span>
+            </div>
+          )}
+
           {!turnoAtivo || !resumoAtivo ? (
-            <div className="py-10 text-center text-xs text-slate-500 dark:text-slate-400 border border-dashed border-[#E4E1F0] dark:border-[#2F2357] rounded-lg">
-              Nenhum turno aberto selecionado. Abra um turno ou selecione um registro em andamento
-              na tabela abaixo.
+            <div className="py-10 px-4 text-center text-xs text-slate-500 dark:text-slate-400 border border-dashed border-[#E4E1F0] dark:border-[#2F2357] rounded-lg space-y-1.5">
+              <div className="font-medium text-slate-700 dark:text-slate-200">
+                Nenhum turno aberto selecionado
+              </div>
+              <p>
+                Abra um turno ao lado ou clique em um turno com status <strong>Aberto / Em andamento</strong> na tabela abaixo.
+              </p>
             </div>
           ) : (
             <div className="space-y-4">
@@ -297,7 +436,7 @@ export function TurnoView({
                   <span className="font-mono tabular-nums">{formatBRL(resumoAtivo.ajustes)}</span>
                 </div>
                 <div className="flex justify-between pt-2 border-t border-[#DFDCEB] dark:border-[#372866] text-sm font-semibold">
-                  <span>Saldo esperado</span>
+                  <span>Saldo esperado na gaveta</span>
                   <span className="font-mono tabular-nums">
                     {formatBRL(resumoAtivo.saldo_esperado)}
                   </span>
@@ -306,21 +445,30 @@ export function TurnoView({
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-                    Valor efetivamente entregue (R$)
-                  </label>
+                  <div className="flex items-center justify-between mb-1.5">
+                    <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                      Valor contado / entregue (R$)
+                    </label>
+                    <button
+                      type="button"
+                      onClick={preencherSaldoEsperado}
+                      className="text-[11px] font-semibold text-[#4E3596] dark:text-[#E4FE43] hover:underline cursor-pointer"
+                    >
+                      Usar saldo esperado
+                    </button>
+                  </div>
                   <input
                     type="text"
                     inputMode="decimal"
                     value={valorEntregue}
                     onChange={(e) => setValorEntregue(e.target.value)}
                     placeholder="Ex.: 250,00"
-                    className="w-full px-3 py-2 text-sm font-mono tabular-nums rounded-lg border border-[#DFDCEB] dark:border-[#372866] bg-white dark:bg-[#140E2A] focus:outline-none focus:ring-2 focus:ring-blue-600/30"
+                    className="w-full px-3 py-2 text-sm font-mono tabular-nums rounded-lg border border-[#DFDCEB] dark:border-[#372866] bg-white dark:bg-[#140E2A] focus:outline-none focus:ring-2 focus:ring-[#4E3596]/30"
                   />
                 </div>
                 <div>
                   <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-                    Diferença calculada
+                    Diferença (Entregue - Esperado)
                   </label>
                   <div
                     className={`px-3 py-2 text-sm font-mono tabular-nums rounded-lg border border-[#DFDCEB] dark:border-[#372866] bg-[#F7F5FC] dark:bg-[#140E2A]/60 ${
@@ -331,7 +479,11 @@ export function TurnoView({
                           : 'text-red-700 dark:text-red-400 font-semibold'
                     }`}
                   >
-                    {diferencaPrevista === null ? '—' : formatBRL(diferencaPrevista)}
+                    {diferencaPrevista === null
+                      ? '—'
+                      : diferencaPrevista === 0
+                        ? `${formatBRL(0)} (Caixa bateu)`
+                        : formatBRL(diferencaPrevista)}
                   </div>
                 </div>
               </div>
@@ -339,14 +491,14 @@ export function TurnoView({
               {diferencaPrevista !== null && diferencaPrevista !== 0 && (
                 <div>
                   <label className="block text-xs font-medium text-red-700 dark:text-red-400 mb-1.5">
-                    Justificativa obrigatória da divergência
+                    Justificativa obrigatória da diferença
                   </label>
                   <textarea
                     rows={2}
                     required
                     value={justificativa}
                     onChange={(e) => setJustificativa(e.target.value)}
-                    placeholder="Explique o motivo da diferença apurada..."
+                    placeholder="Explique o motivo da sobra ou falta no caixa..."
                     className="w-full px-3 py-2 text-sm rounded-lg border border-red-300 dark:border-red-800 bg-white dark:bg-[#140E2A] focus:outline-none focus:ring-2 focus:ring-red-500/30"
                   />
                 </div>
@@ -354,7 +506,7 @@ export function TurnoView({
 
               <div>
                 <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-                  Pendências transmitidas ao próximo turno
+                  Recados / pendências para o próximo turno (opcional)
                 </label>
                 <div className="flex gap-2">
                   <input
@@ -373,7 +525,7 @@ export function TurnoView({
                   <button
                     type="button"
                     onClick={addPendencia}
-                    className="px-3 py-2 text-xs font-medium rounded-lg border border-[#DFDCEB] dark:border-[#372866] hover:bg-[#F7F5FC] dark:hover:bg-[#261B4B] cursor-pointer"
+                    className="px-3 py-2 text-xs font-medium rounded-lg border border-[#DFDCEB] dark:border-[#372866] hover:bg-[#F7F5FC] dark:hover:bg-[#261B4B] whitespace-nowrap cursor-pointer"
                   >
                     Adicionar
                   </button>
@@ -390,6 +542,7 @@ export function TurnoView({
                           type="button"
                           onClick={() => setPendencias((prev) => prev.filter((_, i) => i !== idx))}
                           className="text-slate-400 hover:text-red-600 cursor-pointer"
+                          aria-label="Remover pendência"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
@@ -401,13 +554,13 @@ export function TurnoView({
 
               <div>
                 <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-                  Observações finais
+                  Observações finais (opcional)
                 </label>
                 <textarea
                   rows={2}
                   value={obsFinais}
                   onChange={(e) => setObsFinais(e.target.value)}
-                  placeholder="Resumo geral para quem assumir o próximo turno..."
+                  placeholder="Resumo geral para quem vai assumir o próximo turno..."
                   className="w-full px-3 py-2 text-sm rounded-lg border border-[#DFDCEB] dark:border-[#372866] bg-white dark:bg-[#140E2A] focus:outline-none"
                 />
               </div>
@@ -415,7 +568,7 @@ export function TurnoView({
               <button
                 type="button"
                 disabled={valorEntregueCentavos === null}
-                onClick={() => setConfirmCloseModal(true)}
+                onClick={abrirConfirmacaoEncerramento}
                 className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg bg-red-700 hover:bg-red-800 text-white text-sm font-semibold transition-colors disabled:opacity-50 cursor-pointer"
               >
                 <Lock className="w-4 h-4" />
@@ -428,10 +581,18 @@ export function TurnoView({
 
       {/* Shifts Table */}
       <section className="bg-white dark:bg-[#1B1336] border border-[#E4E1F0] dark:border-[#2F2357] rounded-xl overflow-hidden">
-        <div className="px-6 py-4 border-b border-[#E4E1F0] dark:border-[#2F2357]">
-          <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
-            Turnos registrados
-          </h2>
+        <div className="px-6 py-4 border-b border-[#E4E1F0] dark:border-[#2F2357] flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div>
+            <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
+              Turnos registrados
+            </h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+              Clique em um turno aberto para selecioná-lo como ativo nas abas de Caixa, Checklist e Encerramento.
+            </p>
+          </div>
+          <span className="text-xs font-mono text-slate-500 dark:text-slate-400">
+            {state.turnos.length} turno(s)
+          </span>
         </div>
         <div className="overflow-x-auto">
           <table className="w-full text-xs">
@@ -441,31 +602,34 @@ export function TurnoView({
                 <th className="text-left font-medium px-4 py-2.5">Data</th>
                 <th className="text-left font-medium px-4 py-2.5">Responsável</th>
                 <th className="text-left font-medium px-4 py-2.5">Status</th>
-                <th className="text-left font-medium px-4 py-2.5">Terminal</th>
                 <th className="text-right font-medium px-4 py-2.5">Inicial</th>
                 <th className="text-right font-medium px-4 py-2.5">Esperado</th>
                 <th className="text-right font-medium px-4 py-2.5">Entregue</th>
                 <th className="text-right font-medium px-4 py-2.5">Diferença</th>
+                <th className="text-right font-medium px-4 py-2.5">Seleção</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#EEEBF6] dark:divide-[#281E4A]">
               {state.turnos.length === 0 ? (
                 <tr>
                   <td colSpan={9} className="text-center py-8 text-slate-500 dark:text-slate-400">
-                    Nenhum turno registrado até o momento.
+                    Nenhum turno registrado até o momento. Use o formulário acima para abrir o primeiro turno.
                   </td>
                 </tr>
               ) : (
                 state.turnos.map((t) => {
                   const selected = turnoAtivo?.id === t.id;
+                  const canSelect = t.status !== 'ENCERRADO';
                   return (
                     <tr
                       key={t.id}
-                      onClick={() => onSelectTurno(t.id)}
-                      className={`cursor-pointer transition-colors ${
+                      onClick={() => canSelect && onSelectTurno(t.id)}
+                      className={`transition-colors ${canSelect ? 'cursor-pointer' : ''} ${
                         selected
                           ? 'bg-[#EFEAFA] dark:bg-[#2A1E52]/65'
-                          : 'hover:bg-[#F7F5FC] dark:hover:bg-[#261B4B]/40'
+                          : canSelect
+                            ? 'hover:bg-[#F7F5FC] dark:hover:bg-[#261B4B]/40'
+                            : 'opacity-80'
                       }`}
                     >
                       <td className="px-4 py-2.5 font-medium whitespace-nowrap">
@@ -487,7 +651,6 @@ export function TurnoView({
                           {labelStatusTurno(t.status)}
                         </span>
                       </td>
-                      <td className="px-4 py-2.5 font-mono text-slate-500">{t.terminal}</td>
                       <td className="px-4 py-2.5 text-right font-mono tabular-nums">
                         {formatBRL(t.valor_inicial)}
                       </td>
@@ -506,6 +669,19 @@ export function TurnoView({
                       >
                         {t.diferenca !== null ? formatBRL(t.diferenca) : '—'}
                       </td>
+                      <td className="px-4 py-2.5 text-right whitespace-nowrap">
+                        {selected ? (
+                          <span className="font-semibold text-[#362569] dark:text-[#E4FE43]">
+                            Ativo
+                          </span>
+                        ) : canSelect ? (
+                          <span className="text-[#4E3596] dark:text-slate-300 underline">
+                            Selecionar
+                          </span>
+                        ) : (
+                          <span className="text-slate-400">Encerrado</span>
+                        )}
+                      </td>
                     </tr>
                   );
                 })
@@ -523,18 +699,16 @@ export function TurnoView({
               Confirmar encerramento do turno #{turnoAtivo.id}
             </h3>
             <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-              Esta ação é irreversível. O caixa será conferido com saldo esperado de{' '}
-              <strong className="font-mono">{formatBRL(resumoAtivo.saldo_esperado)}</strong> e valor
-              entregue de{' '}
-              <strong className="font-mono">{formatBRL(valorEntregueCentavos ?? 0)}</strong>
+              Esta ação bloqueia o turno contra novas alterações e cria a passagem para o próximo funcionário confirmar.
+              Saldo esperado: <strong className="font-mono">{formatBRL(resumoAtivo.saldo_esperado)}</strong> ·
+              Valor entregue: <strong className="font-mono">{formatBRL(valorEntregueCentavos ?? 0)}</strong>
               {diferencaPrevista !== 0 && (
                 <>
                   {' '}
-                  (divergência de{' '}
+                  · Diferença:{' '}
                   <strong className="font-mono text-red-700 dark:text-red-400">
                     {formatBRL(diferencaPrevista ?? 0)}
                   </strong>
-                  )
                 </>
               )}
               . Aberto em {formatDateTimeBR(turnoAtivo.aberto_em)}.
@@ -550,7 +724,7 @@ export function TurnoView({
               <button
                 type="button"
                 disabled={submittingClose}
-                onClick={handleEncerrarTurno}
+                onClick={() => void handleEncerrarTurno()}
                 className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg bg-red-700 hover:bg-red-800 text-white disabled:opacity-60 cursor-pointer"
               >
                 <CheckCircle2 className="w-3.5 h-3.5" />

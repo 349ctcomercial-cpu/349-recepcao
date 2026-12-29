@@ -400,6 +400,7 @@ export default function App() {
               onSelectTurno={setSelectedTurnoId}
               onRefresh={refreshState}
               onNotify={notify}
+              onNavigate={setRoute}
             />
           )}
           {route === 'checklist' && (
@@ -408,6 +409,7 @@ export default function App() {
               turnoAtivo={turnoAtivo}
               onRefresh={refreshState}
               onNotify={notify}
+              onNavigate={setRoute}
             />
           )}
           {route === 'financeiro' && (
@@ -416,6 +418,7 @@ export default function App() {
               turnoAtivo={turnoAtivo}
               onRefresh={refreshState}
               onNotify={notify}
+              onNavigate={setRoute}
             />
           )}
           {route === 'ocorrencias' && (
@@ -424,6 +427,7 @@ export default function App() {
               turnoAtivo={turnoAtivo}
               onRefresh={refreshState}
               onNotify={notify}
+              onNavigate={setRoute}
             />
           )}
           {route === 'passagem' && (
@@ -432,6 +436,7 @@ export default function App() {
               usuario={session.usuario}
               onRefresh={refreshState}
               onNotify={notify}
+              onNavigate={setRoute}
             />
           )}
           {route === 'historico' && <HistoricoView state={state} />}

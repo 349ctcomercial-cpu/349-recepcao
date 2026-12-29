@@ -1,4 +1,4 @@
-import { AlertTriangle, Save } from 'lucide-react';
+import { AlertCircle, AlertTriangle, ArrowRight, CheckCheck, Save } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { apiRequest } from '../../lib/api';
 import { formatDateTimeBR, labelStatusItem } from '../../lib/format';
@@ -7,6 +7,7 @@ import type {
   MomentoChecklist,
   StatusItem,
   Turno,
+  ViewRoute,
 } from '../../types/domain';
 
 interface ChecklistViewProps {
@@ -14,6 +15,7 @@ interface ChecklistViewProps {
   turnoAtivo: Turno | null;
   onRefresh: () => Promise<void>;
   onNotify: (msg: string, type?: 'ok' | 'err') => void;
+  onNavigate?: (route: ViewRoute) => void;
 }
 
 const STATUS_OPTIONS: Array<{ value: StatusItem; label: string }> = [
@@ -23,10 +25,17 @@ const STATUS_OPTIONS: Array<{ value: StatusItem; label: string }> = [
   { value: 'NAO_SE_APLICA', label: 'Não se aplica' },
 ];
 
-export function ChecklistView({ state, turnoAtivo, onRefresh, onNotify }: ChecklistViewProps) {
+export function ChecklistView({
+  state,
+  turnoAtivo,
+  onRefresh,
+  onNotify,
+  onNavigate,
+}: ChecklistViewProps) {
   const [momento, setMomento] = useState<MomentoChecklist>('ABERTURA');
   const [draft, setDraft] = useState<Record<number, { status: StatusItem; descricao: string }>>({});
   const [saving, setSaving] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
 
   const itensAtivos = useMemo(
     () => state.itens_checklist.filter((i) => i.ativo).sort((a, b) => a.ordem - b.ordem),
@@ -49,7 +58,19 @@ export function ChecklistView({ state, turnoAtivo, onRefresh, onNotify }: Checkl
       };
     }
     setDraft(next);
+    setFormError(null);
   }, [turnoAtivo?.id, momento, itensAtivos, state.registros_checklist]);
+
+  const conferidosCount = useMemo(() => {
+    return itensAtivos.filter((item) => {
+      const st = draft[item.id]?.status || 'NAO_VERIFICADO';
+      return st !== 'NAO_VERIFICADO';
+    }).length;
+  }, [itensAtivos, draft]);
+
+  const novidadesCount = useMemo(() => {
+    return itensAtivos.filter((item) => draft[item.id]?.status === 'COM_NOVIDADE').length;
+  }, [itensAtivos, draft]);
 
   // Recurring alerts across last 4 shifts
   const recurringMap = useMemo(() => {
@@ -68,9 +89,27 @@ export function ChecklistView({ state, turnoAtivo, onRefresh, onNotify }: Checkl
     return m;
   }, [state.turnos, state.registros_checklist]);
 
+  function marcarTodosOk() {
+    setFormError(null);
+    setDraft((prev) => {
+      const next = { ...prev };
+      for (const item of itensAtivos) {
+        // Keep items already marked as COM_NOVIDADE so nothing important is accidentally overwritten
+        if (next[item.id]?.status !== 'COM_NOVIDADE') {
+          next[item.id] = {
+            status: 'OK',
+            descricao: next[item.id]?.descricao || '',
+          };
+        }
+      }
+      return next;
+    });
+  }
+
   async function handleSave() {
+    setFormError(null);
     if (!turnoAtivo) {
-      onNotify('Abra um turno antes de salvar o checklist.', 'err');
+      setFormError('Abra um turno antes de salvar o checklist.');
       return;
     }
     const payloadItens = itensAtivos.map((item) => {
@@ -85,7 +124,9 @@ export function ChecklistView({ state, turnoAtivo, onRefresh, onNotify }: Checkl
     for (const entry of payloadItens) {
       if (entry.status === 'COM_NOVIDADE' && !entry.descricao) {
         const nome = itensAtivos.find((i) => i.id === entry.item_id)?.nome || 'item';
-        onNotify(`Descreva a novidade encontrada em "${nome}".`, 'err');
+        const msg = `Descreva rapidamente o problema encontrado em "${nome}".`;
+        setFormError(msg);
+        onNotify(msg, 'err');
         return;
       }
     }
@@ -102,11 +143,13 @@ export function ChecklistView({ state, turnoAtivo, onRefresh, onNotify }: Checkl
       });
       await onRefresh();
       onNotify(
-        `Checklist de ${momento === 'ABERTURA' ? 'abertura' : 'encerramento'} salvo.`,
+        `Checklist de ${momento === 'ABERTURA' ? 'abertura' : 'encerramento'} salvo com sucesso!`,
         'ok'
       );
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Erro ao salvar checklist.', 'err');
+      const msg = err instanceof Error ? err.message : 'Erro ao salvar checklist.';
+      setFormError(msg);
+      onNotify(msg, 'err');
     } finally {
       setSaving(false);
     }
@@ -115,18 +158,40 @@ export function ChecklistView({ state, turnoAtivo, onRefresh, onNotify }: Checkl
   const getUserName = (id: number) =>
     state.usuarios.find((u) => u.id === id)?.funcionario_nome || `#${id}`;
 
+  const canEdit = Boolean(turnoAtivo && turnoAtivo.status !== 'ENCERRADO');
+
   return (
     <div className="space-y-6">
+      {!turnoAtivo && (
+        <section className="bg-amber-50 dark:bg-amber-950/35 border border-amber-200 dark:border-amber-900/60 rounded-xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="text-xs text-amber-900 dark:text-amber-200 space-y-1">
+            <div className="font-semibold text-sm">Nenhum turno aberto no momento</div>
+            <p>
+              Para preencher o checklist de equipamentos e recepção, primeiro abra o seu turno.
+            </p>
+          </div>
+          {onNavigate && (
+            <button
+              type="button"
+              onClick={() => onNavigate('turno')}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#362569] hover:bg-[#2A1C54] dark:bg-[#E4FE43] dark:hover:bg-[#d5f132] text-white dark:text-[#1D123D] text-xs font-semibold whitespace-nowrap cursor-pointer"
+            >
+              <span>Ir para Abrir Turno</span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </section>
+      )}
+
       <div className="bg-white dark:bg-[#1B1336] border border-[#E4E1F0] dark:border-[#2F2357] rounded-xl p-6">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
+        <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-4 mb-5">
           <div>
             <h2 className="text-base font-semibold text-slate-900 dark:text-white">
-              Conferência de materiais e equipamentos
+              Conferência de equipamentos e estrutura
             </h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-              {turnoAtivo
-                ? `Turno #${turnoAtivo.id} em andamento — selecione "Com novidade" para descrever qualquer avaria ou pendência.`
-                : 'Abra um turno para registrar a conferência de abertura e encerramento.'}
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 max-w-2xl">
+              Faça a conferência na <strong>Abertura</strong> (ao chegar) e no <strong>Encerramento</strong> (ao sair).
+              Quando algo estiver quebrado, faltando ou diferente do normal, marque <strong>Com novidade</strong> — esse alerta aparece automaticamente na passagem de turno.
             </p>
           </div>
 
@@ -134,9 +199,9 @@ export function ChecklistView({ state, turnoAtivo, onRefresh, onNotify }: Checkl
             <button
               type="button"
               onClick={() => setMomento('ABERTURA')}
-              className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer ${
+              className={`px-3.5 py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer ${
                 momento === 'ABERTURA'
-                  ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-sm'
+                  ? 'bg-white dark:bg-[#2A1E52] text-slate-900 dark:text-white shadow-sm'
                   : 'text-slate-500 dark:text-slate-400'
               }`}
             >
@@ -145,9 +210,9 @@ export function ChecklistView({ state, turnoAtivo, onRefresh, onNotify }: Checkl
             <button
               type="button"
               onClick={() => setMomento('ENCERRAMENTO')}
-              className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer ${
+              className={`px-3.5 py-1.5 text-xs font-semibold rounded-md transition-colors cursor-pointer ${
                 momento === 'ENCERRAMENTO'
-                  ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-sm'
+                  ? 'bg-white dark:bg-[#2A1E52] text-slate-900 dark:text-white shadow-sm'
                   : 'text-slate-500 dark:text-slate-400'
               }`}
             >
@@ -155,6 +220,41 @@ export function ChecklistView({ state, turnoAtivo, onRefresh, onNotify }: Checkl
             </button>
           </div>
         </div>
+
+        {/* Progress and quick action */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4 p-3 rounded-lg bg-[#F7F5FC] dark:bg-[#140E2A] border border-[#E4E1F0] dark:border-[#2F2357] text-xs">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-slate-600 dark:text-slate-300">
+            <span>
+              Progresso:{' '}
+              <strong className="font-mono text-slate-900 dark:text-white">
+                {conferidosCount} de {itensAtivos.length}
+              </strong>{' '}
+              conferidos
+            </span>
+            {novidadesCount > 0 && (
+              <span className="text-amber-700 dark:text-amber-400 font-semibold">
+                {novidadesCount} com novidade
+              </span>
+            )}
+          </div>
+          {canEdit && (
+            <button
+              type="button"
+              onClick={marcarTodosOk}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-emerald-300 dark:border-emerald-800 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 font-semibold whitespace-nowrap self-start cursor-pointer"
+            >
+              <CheckCheck className="w-3.5 h-3.5" />
+              <span>Marcar todos como OK</span>
+            </button>
+          )}
+        </div>
+
+        {formError && (
+          <div className="mb-4 flex items-start gap-2 p-3 rounded-lg bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900/60 text-xs text-red-700 dark:text-red-300">
+            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+            <span>{formError}</span>
+          </div>
+        )}
 
         <div className="divide-y divide-[#EEEBF6] dark:divide-[#281E4A] border-t border-b border-[#EEEBF6] dark:border-[#281E4A]">
           {itensAtivos.map((item) => {
@@ -178,13 +278,13 @@ export function ChecklistView({ state, turnoAtivo, onRefresh, onNotify }: Checkl
                       {recCount >= 2 && (
                         <span className="inline-flex items-center gap-1 text-[11px] font-normal text-amber-700 dark:text-amber-400">
                           <AlertTriangle className="w-3.5 h-3.5" />
-                          <span>Recorrente ({recCount} turnos)</span>
+                          <span>Problema recorrente ({recCount} turnos)</span>
                         </span>
                       )}
                     </div>
                     {savedOpposite && (
                       <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                        Na {savedOpposite.momento === 'ABERTURA' ? 'abertura' : 'encerramento'}:{' '}
+                        {savedOpposite.momento === 'ABERTURA' ? 'Na abertura' : 'No encerramento'}:{' '}
                         {labelStatusItem(savedOpposite.status)}
                         {savedOpposite.descricao ? ` — ${savedOpposite.descricao}` : ''}
                       </div>
@@ -198,7 +298,7 @@ export function ChecklistView({ state, turnoAtivo, onRefresh, onNotify }: Checkl
                         <button
                           key={opt.value}
                           type="button"
-                          disabled={!turnoAtivo || turnoAtivo.status === 'ENCERRADO'}
+                          disabled={!canEdit}
                           onClick={() =>
                             setDraft((prev) => ({
                               ...prev,
@@ -229,7 +329,7 @@ export function ChecklistView({ state, turnoAtivo, onRefresh, onNotify }: Checkl
                   <div>
                     <input
                       type="text"
-                      disabled={!turnoAtivo || turnoAtivo.status === 'ENCERRADO'}
+                      disabled={!canEdit}
                       value={val.descricao}
                       onChange={(e) =>
                         setDraft((prev) => ({
@@ -242,7 +342,7 @@ export function ChecklistView({ state, turnoAtivo, onRefresh, onNotify }: Checkl
                       }
                       placeholder={
                         val.status === 'COM_NOVIDADE'
-                          ? 'Descrição obrigatória da novidade encontrada...'
+                          ? 'Descreva o problema encontrado (obrigatório)...'
                           : 'Observação opcional...'
                       }
                       className={`w-full px-3 py-2 text-xs rounded-lg border bg-white dark:bg-[#140E2A] focus:outline-none ${
@@ -258,12 +358,15 @@ export function ChecklistView({ state, turnoAtivo, onRefresh, onNotify }: Checkl
           })}
         </div>
 
-        <div className="mt-5 flex justify-end">
+        <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
+          <span className="text-[11px] text-slate-500 dark:text-slate-400">
+            Você pode salvar e atualizar o checklist quantas vezes precisar enquanto o turno estiver aberto.
+          </span>
           <button
             type="button"
-            disabled={!turnoAtivo || turnoAtivo.status === 'ENCERRADO' || saving}
-            onClick={handleSave}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#362569] hover:bg-[#2A1C54] dark:bg-[#E4FE43] dark:hover:bg-[#d5f132] text-white dark:text-[#1D123D] text-sm font-semibold transition-colors disabled:opacity-50 cursor-pointer"
+            disabled={!canEdit || saving}
+            onClick={() => void handleSave()}
+            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-[#362569] hover:bg-[#2A1C54] dark:bg-[#E4FE43] dark:hover:bg-[#d5f132] text-white dark:text-[#1D123D] text-sm font-semibold transition-colors disabled:opacity-50 cursor-pointer"
           >
             <Save className="w-4 h-4" />
             <span>
@@ -281,6 +384,9 @@ export function ChecklistView({ state, turnoAtivo, onRefresh, onNotify }: Checkl
           <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
             Histórico recente de novidades
           </h3>
+          <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+            Itens que apresentaram algum problema nos últimos turnos.
+          </p>
         </div>
         <div className="overflow-x-auto">
           <table className="w-full text-xs">
@@ -289,7 +395,7 @@ export function ChecklistView({ state, turnoAtivo, onRefresh, onNotify }: Checkl
                 <th className="text-left font-medium px-4 py-2.5">Turno</th>
                 <th className="text-left font-medium px-4 py-2.5">Momento</th>
                 <th className="text-left font-medium px-4 py-2.5">Item</th>
-                <th className="text-left font-medium px-4 py-2.5">Descrição</th>
+                <th className="text-left font-medium px-4 py-2.5">O que foi encontrado</th>
                 <th className="text-left font-medium px-4 py-2.5">Conferido por</th>
                 <th className="text-left font-medium px-4 py-2.5">Data/Hora</th>
               </tr>

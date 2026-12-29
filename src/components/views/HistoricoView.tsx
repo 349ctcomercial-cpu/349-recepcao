@@ -108,6 +108,14 @@ export function HistoricoView({ state }: HistoricoViewProps) {
     <div className="space-y-6">
       {/* Filters */}
       <section className="bg-white dark:bg-[#1B1336] border border-[#E4E1F0] dark:border-[#2F2357] rounded-xl p-5">
+        <div className="mb-3">
+          <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
+            Consultar turnos anteriores
+          </h2>
+          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+            Filtre por período, colaborador ou palavra-chave e clique em um turno para ver tudo que aconteceu nele em ordem de horário.
+          </p>
+        </div>
         <div className="grid grid-cols-1 md:grid-cols-5 gap-3">
           <div className="md:col-span-2 relative">
             <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />

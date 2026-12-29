@@ -56,6 +56,18 @@ export function sanitizeTerminal(raw: unknown): string {
   return raw.trim().slice(0, 60) || 'WEB';
 }
 
+function isMissingColumn(
+  err: { code?: string; message?: string } | null | undefined,
+  colName: string
+): boolean {
+  if (!err) return false;
+  const regex = new RegExp(`\\b${colName}\\b`, 'i');
+  return (
+    regex.test(err.message || '') &&
+    (err.code === '42703' || err.code === 'PGRST204' || /column|schema cache/i.test(err.message || ''))
+  );
+}
+
 function isMissingPrimeiroAcessoCol(err: { code?: string; message?: string } | null | undefined): boolean {
   if (!err) return false;
   return (
@@ -740,12 +752,21 @@ export function createApiApp(options?: {
         .maybeSingle();
 
       if (!existingPass) {
-        await sb.from('passagens_servico').insert({
+        const passPayload: Record<string, unknown> = {
           turno_id: turnoId,
           entregue_por: usuario.id,
           status: 'AGUARDANDO',
           observacoes: data.observacoes_finais?.trim() || null,
-        });
+        };
+        let { error: passInsertErr } = await sb.from('passagens_servico').insert(passPayload);
+        if (passInsertErr && isMissingColumn(passInsertErr, 'observacoes')) {
+          delete passPayload.observacoes;
+          const retry = await sb.from('passagens_servico').insert(passPayload);
+          passInsertErr = retry.error;
+        }
+        if (passInsertErr) {
+          throw mapPgError(passInsertErr, 'Turno encerrado, mas houve erro ao gerar a passagem de serviço');
+        }
       }
 
       if (data.pendencias_transmitidas && data.pendencias_transmitidas.length > 0) {
@@ -1141,12 +1162,36 @@ export function createApiApp(options?: {
         throw new Error('BAD_REQUEST: Descreva as ressalvas ao confirmar.');
       }
 
-      const { data: pass } = await sb
+      let { data: pass } = await sb
         .from('passagens_servico')
         .select('*')
         .eq('turno_id', turnoId)
         .maybeSingle();
-      if (!pass) throw new Error('NOT_FOUND: Passagem não encontrada.');
+
+      if (!pass) {
+        const { data: closedTurno } = await sb
+          .from('turnos')
+          .select('id, usuario_id, status')
+          .eq('id', turnoId)
+          .maybeSingle();
+        if (!closedTurno || closedTurno.status !== 'ENCERRADO') {
+          throw new Error('NOT_FOUND: Passagem não encontrada. Encerre o turno antes de confirmar.');
+        }
+        const { data: createdPass, error: createPassErr } = await sb
+          .from('passagens_servico')
+          .insert({
+            turno_id: turnoId,
+            entregue_por: closedTurno.usuario_id,
+            status: 'AGUARDANDO',
+          })
+          .select('*')
+          .single();
+        if (createPassErr) {
+          throw mapPgError(createPassErr, 'Erro ao criar registro de passagem do turno');
+        }
+        pass = createdPass;
+      }
+
       if (pass.status !== 'AGUARDANDO') {
         throw new Error('CONFLICT: Esta passagem já foi confirmada e está bloqueada.');
       }
@@ -1154,18 +1199,53 @@ export function createApiApp(options?: {
         throw new Error('FORBIDDEN: O recebimento deve ser confirmado por outro funcionário.');
       }
 
-      const { data: updated, error } = await sb
-        .from('passagens_servico')
-        .update({
-          recebido_por: usuario.id,
-          status: data.status,
-          ressalvas: data.ressalvas?.trim() || null,
-          recebida_em: new Date().toISOString(),
-        })
-        .eq('turno_id', turnoId)
-        .eq('status', 'AGUARDANDO')
-        .select('*')
-        .single();
+      const ressalvasClean = data.ressalvas?.trim() || null;
+      const updatePayload: Record<string, unknown> = {
+        recebido_por: usuario.id,
+        status: data.status,
+        ressalvas: ressalvasClean,
+        recebida_em: new Date().toISOString(),
+      };
+
+      const attemptUpdate = async (payload: Record<string, unknown>) =>
+        sb
+          .from('passagens_servico')
+          .update(payload)
+          .eq('turno_id', turnoId)
+          .eq('status', 'AGUARDANDO')
+          .select('*')
+          .single();
+
+      let { data: updated, error } = await attemptUpdate(updatePayload);
+
+      // PostgREST schema cache fallback: retry safely if optional columns are absent in live DB
+      for (let attempt = 0; attempt < 3 && error; attempt++) {
+        let changed = false;
+        if ('ressalvas' in updatePayload && isMissingColumn(error, 'ressalvas')) {
+          delete updatePayload.ressalvas;
+          if (ressalvasClean && !('observacoes' in updatePayload)) {
+            const baseObs =
+              typeof pass.observacoes === 'string' && pass.observacoes.trim()
+                ? `${pass.observacoes.trim()}\n`
+                : '';
+            updatePayload.observacoes = `${baseObs}[Ressalvas no recebimento]: ${ressalvasClean}`;
+          }
+          changed = true;
+        }
+        if ('recebida_em' in updatePayload && isMissingColumn(error, 'recebida_em')) {
+          delete updatePayload.recebida_em;
+          changed = true;
+        }
+        if ('observacoes' in updatePayload && isMissingColumn(error, 'observacoes')) {
+          delete updatePayload.observacoes;
+          changed = true;
+        }
+        if (!changed) break;
+        const retry = await attemptUpdate(updatePayload);
+        updated = retry.data;
+        error = retry.error;
+      }
+
       if (error) throw mapPgError(error, 'Erro ao confirmar passagem');
 
       await appendAudit({

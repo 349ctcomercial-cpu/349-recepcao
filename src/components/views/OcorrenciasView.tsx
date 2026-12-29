@@ -1,4 +1,14 @@
-import { Paperclip, Plus } from 'lucide-react';
+import {
+  AlertCircle,
+  ArrowRight,
+  ChevronDown,
+  ChevronUp,
+  Edit3,
+  Paperclip,
+  Plus,
+  Save,
+  X,
+} from 'lucide-react';
 import React, { useMemo, useState } from 'react';
 import { apiRequest, downloadAuthorizedFile } from '../../lib/api';
 import {
@@ -13,6 +23,7 @@ import {
   type Ocorrencia,
   type SituacaoOcorrencia,
   type Turno,
+  type ViewRoute,
 } from '../../types/domain';
 
 interface OcorrenciasViewProps {
@@ -20,6 +31,7 @@ interface OcorrenciasViewProps {
   turnoAtivo: Turno | null;
   onRefresh: () => Promise<void>;
   onNotify: (msg: string, type?: 'ok' | 'err') => void;
+  onNavigate?: (route: ViewRoute) => void;
 }
 
 export function OcorrenciasView({
@@ -27,17 +39,27 @@ export function OcorrenciasView({
   turnoAtivo,
   onRefresh,
   onNotify,
+  onNavigate,
 }: OcorrenciasViewProps) {
   const [titulo, setTitulo] = useState('');
   const [descricao, setDescricao] = useState('');
   const [categoria, setCategoria] = useState<string>(CATEGORIAS_OCORRENCIA[0]);
   const [gravidade, setGravidade] = useState<GravidadeOcorrencia>('MEDIA');
+  const [showDetails, setShowDetails] = useState(false);
   const [envolvidos, setEnvolvidos] = useState('');
   const [consequencias, setConsequencias] = useState('');
   const [providencias, setProvidencias] = useState('');
   const [responsavelId, setResponsavelId] = useState<string>('');
   const [filtroSituacao, setFiltroSituacao] = useState<'TODAS' | SituacaoOcorrencia>('TODAS');
   const [submitting, setSubmitting] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
+
+  // Inline editing for follow-up updates on existing occurrences
+  const [editingOcId, setEditingOcId] = useState<number | null>(null);
+  const [editProvidencias, setEditProvidencias] = useState('');
+  const [editConsequencias, setEditConsequencias] = useState('');
+  const [editResponsavelId, setEditResponsavelId] = useState('');
+  const [savingEdit, setSavingEdit] = useState(false);
 
   const listaFiltrada = useMemo(() => {
     return state.ocorrencias.filter((o) =>
@@ -47,10 +69,20 @@ export function OcorrenciasView({
 
   async function handleCreate(e: React.FormEvent) {
     e.preventDefault();
+    setFormError(null);
     if (!turnoAtivo) {
-      onNotify('Abra um turno antes de registrar ocorrências.', 'err');
+      setFormError('Abra um turno antes de registrar ocorrências.');
       return;
     }
+    if (titulo.trim().length < 3) {
+      setFormError('Informe um título curto com pelo menos 3 caracteres.');
+      return;
+    }
+    if (descricao.trim().length < 5) {
+      setFormError('Explique o que aconteceu (pelo menos 5 caracteres).');
+      return;
+    }
+
     setSubmitting(true);
     try {
       await apiRequest('/api/ocorrencias', {
@@ -73,10 +105,13 @@ export function OcorrenciasView({
       setConsequencias('');
       setProvidencias('');
       setResponsavelId('');
+      setShowDetails(false);
       await onRefresh();
-      onNotify('Ocorrência registrada com sucesso.', 'ok');
+      onNotify('Ocorrência registrada no livro com sucesso.', 'ok');
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Erro ao registrar ocorrência.', 'err');
+      const msg = err instanceof Error ? err.message : 'Erro ao registrar ocorrência.';
+      setFormError(msg);
+      onNotify(msg, 'err');
     } finally {
       setSubmitting(false);
     }
@@ -96,6 +131,36 @@ export function OcorrenciasView({
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Erro ao atualizar ocorrência.', 'err');
       await onRefresh();
+    }
+  }
+
+  function startEdit(oc: Ocorrencia) {
+    setEditingOcId(oc.id);
+    setEditProvidencias(oc.providencias || '');
+    setEditConsequencias(oc.consequencias || '');
+    setEditResponsavelId(oc.responsavel_id ? String(oc.responsavel_id) : '');
+  }
+
+  async function handleSaveEdit(oc: Ocorrencia) {
+    setSavingEdit(true);
+    try {
+      await apiRequest(`/api/ocorrencias/${oc.id}`, {
+        method: 'PATCH',
+        body: {
+          versao: oc.versao,
+          providencias: editProvidencias.trim() || null,
+          consequencias: editConsequencias.trim() || null,
+          responsavel_id: editResponsavelId ? Number(editResponsavelId) : null,
+        },
+      });
+      setEditingOcId(null);
+      await onRefresh();
+      onNotify(`Detalhes da ocorrência #${oc.id} atualizados.`, 'ok');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Erro ao salvar atualização.', 'err');
+      await onRefresh();
+    } finally {
+      setSavingEdit(false);
     }
   }
 
@@ -132,31 +197,64 @@ export function OcorrenciasView({
     return state.usuarios.find((u) => u.id === id)?.funcionario_nome || `#${id}`;
   };
 
+  const getFuncName = (id: number | null | undefined) => {
+    if (!id) return '—';
+    return state.funcionarios.find((f) => f.id === id)?.nome || `#${id}`;
+  };
+
   return (
     <div className="space-y-6">
+      {!turnoAtivo && (
+        <section className="bg-amber-50 dark:bg-amber-950/35 border border-amber-200 dark:border-amber-900/60 rounded-xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="text-xs text-amber-900 dark:text-amber-200 space-y-1">
+            <div className="font-semibold text-sm">Nenhum turno aberto no momento</div>
+            <p>
+              Para registrar um novo problema ou observação, primeiro abra o seu turno. Você já pode acompanhar ou atualizar ocorrências antigas abaixo.
+            </p>
+          </div>
+          {onNavigate && (
+            <button
+              type="button"
+              onClick={() => onNavigate('turno')}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#362569] hover:bg-[#2A1C54] dark:bg-[#E4FE43] dark:hover:bg-[#d5f132] text-white dark:text-[#1D123D] text-xs font-semibold whitespace-nowrap cursor-pointer"
+            >
+              <span>Ir para Abrir Turno</span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </section>
+      )}
+
       <section className="bg-white dark:bg-[#1B1336] border border-[#E4E1F0] dark:border-[#2F2357] rounded-xl p-6">
         <div className="mb-5">
           <h2 className="text-base font-semibold text-slate-900 dark:text-white">
-            Registrar nova ocorrência
+            Registrar problema ou observação
           </h2>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-            Ocorrências não são excluídas do livro. Atualizações utilizam controle de versão contra
-            sobrescrita simultânea.
+            Use esta aba para anotar qualquer imprevisto (equipamento quebrado, reclamação, falta de material, manutenção).
+            Os registros não são apagados — depois basta mudar a situação para <strong>Em andamento</strong> ou <strong>Resolvida</strong>.
           </p>
         </div>
 
+        {formError && (
+          <div className="mb-4 flex items-start gap-2 p-3 rounded-lg bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900/60 text-xs text-red-700 dark:text-red-300">
+            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+            <span>{formError}</span>
+          </div>
+        )}
+
         <form onSubmit={handleCreate} className="space-y-4">
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
             <div className="md:col-span-2">
               <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-                Título da ocorrência
+                Resumo / Título
               </label>
               <input
                 type="text"
                 required
                 value={titulo}
                 onChange={(e) => setTitulo(e.target.value)}
-                placeholder="Ex.: Goteira atingiu teclado da recepção"
+                placeholder="Ex.: Esteira 2 fazendo barulho forte"
                 className="w-full px-3 py-2 text-sm rounded-lg border border-[#DFDCEB] dark:border-[#372866] bg-white dark:bg-[#140E2A]"
               />
             </div>
@@ -177,9 +275,7 @@ export function OcorrenciasView({
                 ))}
               </select>
             </div>
-          </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             <div>
               <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
                 Gravidade
@@ -189,92 +285,110 @@ export function OcorrenciasView({
                 onChange={(e) => setGravidade(e.target.value as GravidadeOcorrencia)}
                 className="w-full px-3 py-2 text-sm rounded-lg border border-[#DFDCEB] dark:border-[#372866] bg-white dark:bg-[#140E2A]"
               >
-                <option value="BAIXA">Baixa</option>
-                <option value="MEDIA">Média</option>
-                <option value="ALTA">Alta</option>
-                <option value="CRITICA">Crítica</option>
-              </select>
-            </div>
-
-            <div>
-              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-                Pessoas envolvidas
-              </label>
-              <input
-                type="text"
-                value={envolvidos}
-                onChange={(e) => setEnvolvidos(e.target.value)}
-                placeholder="Alunos, professores ou equipe"
-                className="w-full px-3 py-2 text-sm rounded-lg border border-[#DFDCEB] dark:border-[#372866] bg-white dark:bg-[#140E2A]"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-                Responsável pela resolução
-              </label>
-              <select
-                value={responsavelId}
-                onChange={(e) => setResponsavelId(e.target.value)}
-                className="w-full px-3 py-2 text-sm rounded-lg border border-[#DFDCEB] dark:border-[#372866] bg-white dark:bg-[#140E2A]"
-              >
-                <option value="">A definir</option>
-                {state.funcionarios
-                  .filter((f) => f.ativo)
-                  .map((f) => (
-                    <option key={f.id} value={f.id}>
-                      {f.nome}
-                    </option>
-                  ))}
+                <option value="BAIXA">Baixa (informativo)</option>
+                <option value="MEDIA">Média (precisa atenção)</option>
+                <option value="ALTA">Alta (urgente)</option>
+                <option value="CRITICA">Crítica (risco/parada)</option>
               </select>
             </div>
           </div>
 
           <div>
             <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-              Descrição detalhada
+              O que aconteceu?
             </label>
             <textarea
               rows={3}
               required
               value={descricao}
               onChange={(e) => setDescricao(e.target.value)}
-              placeholder="Descreva os fatos com clareza..."
+              placeholder="Descreva rapidamente o problema, horário aproximado e se já avisou alguém..."
               className="w-full px-3 py-2 text-sm rounded-lg border border-[#DFDCEB] dark:border-[#372866] bg-white dark:bg-[#140E2A]"
             />
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div>
-              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-                Consequências
-              </label>
-              <input
-                type="text"
-                value={consequencias}
-                onChange={(e) => setConsequencias(e.target.value)}
-                placeholder="Ex.: Equipamento indisponível"
-                className="w-full px-3 py-2 text-sm rounded-lg border border-[#DFDCEB] dark:border-[#372866] bg-white dark:bg-[#140E2A]"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-                Providências adotadas
-              </label>
-              <input
-                type="text"
-                value={providencias}
-                onChange={(e) => setProvidencias(e.target.value)}
-                placeholder="Ex.: Acionada manutenção"
-                className="w-full px-3 py-2 text-sm rounded-lg border border-[#DFDCEB] dark:border-[#372866] bg-white dark:bg-[#140E2A]"
-              />
-            </div>
+          <div>
+            <button
+              type="button"
+              onClick={() => setShowDetails((v) => !v)}
+              className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#4E3596] dark:text-[#E4FE43] hover:underline cursor-pointer"
+            >
+              {showDetails ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+              <span>
+                {showDetails
+                  ? 'Ocultar detalhes opcionais'
+                  : 'Adicionar mais detalhes (envolvidos, consequências, providências, responsável)'}
+              </span>
+            </button>
           </div>
+
+          {showDetails && (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 p-4 rounded-lg bg-[#F7F5FC] dark:bg-[#140E2A]/60 border border-[#E4E1F0] dark:border-[#2F2357]">
+              <div>
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                  Pessoas envolvidas
+                </label>
+                <input
+                  type="text"
+                  value={envolvidos}
+                  onChange={(e) => setEnvolvidos(e.target.value)}
+                  placeholder="Alunos, professores ou equipe"
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#DFDCEB] dark:border-[#372866] bg-white dark:bg-[#140E2A]"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                  Responsável por resolver
+                </label>
+                <select
+                  value={responsavelId}
+                  onChange={(e) => setResponsavelId(e.target.value)}
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#DFDCEB] dark:border-[#372866] bg-white dark:bg-[#140E2A]"
+                >
+                  <option value="">A definir</option>
+                  {state.funcionarios
+                    .filter((f) => f.ativo)
+                    .map((f) => (
+                      <option key={f.id} value={f.id}>
+                        {f.nome}
+                      </option>
+                    ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                  Consequências / impacto
+                </label>
+                <input
+                  type="text"
+                  value={consequencias}
+                  onChange={(e) => setConsequencias(e.target.value)}
+                  placeholder="Ex.: Equipamento ficou interditado"
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#DFDCEB] dark:border-[#372866] bg-white dark:bg-[#140E2A]"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                  Providências já tomadas
+                </label>
+                <input
+                  type="text"
+                  value={providencias}
+                  onChange={(e) => setProvidencias(e.target.value)}
+                  placeholder="Ex.: Manutenção avisada pelo WhatsApp"
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-[#DFDCEB] dark:border-[#372866] bg-white dark:bg-[#140E2A]"
+                />
+              </div>
+            </div>
+          )}
 
           <button
             type="submit"
             disabled={!turnoAtivo || submitting}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#362569] hover:bg-[#2A1C54] dark:bg-[#E4FE43] dark:hover:bg-[#d5f132] text-white dark:text-[#1D123D] text-sm font-semibold transition-colors disabled:opacity-50 cursor-pointer"
+            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-[#362569] hover:bg-[#2A1C54] dark:bg-[#E4FE43] dark:hover:bg-[#d5f132] text-white dark:text-[#1D123D] text-sm font-semibold transition-colors disabled:opacity-50 cursor-pointer"
           >
             <Plus className="w-4 h-4" />
             <span>{submitting ? 'Registrando...' : 'Registrar ocorrência'}</span>
@@ -285,10 +399,15 @@ export function OcorrenciasView({
       {/* Occurrences List */}
       <section className="bg-white dark:bg-[#1B1336] border border-[#E4E1F0] dark:border-[#2F2357] rounded-xl overflow-hidden">
         <div className="px-6 py-4 border-b border-[#E4E1F0] dark:border-[#2F2357] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
-            Ocorrências registradas ({listaFiltrada.length})
-          </h3>
-          <div className="inline-flex items-center p-1 bg-slate-100 dark:bg-[#140E2A] rounded-lg border border-[#E4E1F0] dark:border-[#2F2357]">
+          <div>
+            <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
+              Ocorrências registradas ({listaFiltrada.length})
+            </h3>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+              Altere a situação, anexe fotos (até 5 MB) ou clique em <strong>Editar providências</strong> para atualizar o andamento.
+            </p>
+          </div>
+          <div className="inline-flex flex-wrap items-center p-1 bg-slate-100 dark:bg-[#140E2A] rounded-lg border border-[#E4E1F0] dark:border-[#2F2357]">
             {(['TODAS', 'PENDENTE', 'EM_ANDAMENTO', 'RESOLVIDA'] as const).map((st) => (
               <button
                 key={st}
@@ -296,7 +415,7 @@ export function OcorrenciasView({
                 onClick={() => setFiltroSituacao(st)}
                 className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors cursor-pointer ${
                   filtroSituacao === st
-                    ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-sm'
+                    ? 'bg-white dark:bg-[#2A1E52] text-slate-900 dark:text-white shadow-sm'
                     : 'text-slate-500 dark:text-slate-400'
                 }`}
               >
@@ -312,94 +431,172 @@ export function OcorrenciasView({
               Nenhuma ocorrência encontrada para o filtro selecionado.
             </div>
           ) : (
-            listaFiltrada.map((oc) => (
-              <div key={oc.id} className="p-5 space-y-3">
-                <div className="flex flex-col md:flex-row md:items-start justify-between gap-3">
-                  <div className="space-y-1">
-                    <div className="text-xs text-slate-500 dark:text-slate-400">
-                      <span className="font-mono">#{oc.id}</span>
-                      <span className="mx-1.5">·</span>
-                      <span>Turno #{oc.turno_id}</span>
-                      <span className="mx-1.5">·</span>
-                      <span>{oc.categoria}</span>
-                      <span className="mx-1.5">·</span>
-                      <span
-                        className={`font-medium ${
-                          oc.gravidade === 'CRITICA' || oc.gravidade === 'ALTA'
-                            ? 'text-red-700 dark:text-red-400'
-                            : 'text-slate-600 dark:text-slate-300'
-                        }`}
-                      >
-                        Gravidade {labelGravidade(oc.gravidade)}
-                      </span>
-                      <span className="mx-1.5">·</span>
-                      <span className="font-mono">{formatDateTimeBR(oc.criado_em)}</span>
+            listaFiltrada.map((oc) => {
+              const isEditing = editingOcId === oc.id;
+              return (
+                <div key={oc.id} className="p-5 space-y-3">
+                  <div className="flex flex-col md:flex-row md:items-start justify-between gap-3">
+                    <div className="space-y-1">
+                      <div className="text-xs text-slate-500 dark:text-slate-400">
+                        <span className="font-mono">#{oc.id}</span>
+                        <span className="mx-1.5">·</span>
+                        <span>Turno #{oc.turno_id}</span>
+                        <span className="mx-1.5">·</span>
+                        <span>{oc.categoria}</span>
+                        <span className="mx-1.5">·</span>
+                        <span
+                          className={`font-semibold ${
+                            oc.gravidade === 'CRITICA' || oc.gravidade === 'ALTA'
+                              ? 'text-red-700 dark:text-red-400'
+                              : oc.gravidade === 'MEDIA'
+                                ? 'text-amber-700 dark:text-amber-400'
+                                : 'text-slate-600 dark:text-slate-300'
+                          }`}
+                        >
+                          {labelGravidade(oc.gravidade)}
+                        </span>
+                        <span className="mx-1.5">·</span>
+                        <span className="font-mono">{formatDateTimeBR(oc.criado_em)}</span>
+                      </div>
+                      <h4 className="text-sm font-semibold text-slate-900 dark:text-white">
+                        {oc.titulo}
+                      </h4>
                     </div>
-                    <h4 className="text-sm font-semibold text-slate-900 dark:text-white">
-                      {oc.titulo}
-                    </h4>
-                  </div>
 
-                  <div className="flex items-center gap-2 shrink-0">
-                    <select
-                      value={oc.situacao}
-                      onChange={(e) =>
-                        handleStatusChange(oc, e.target.value as SituacaoOcorrencia)
-                      }
-                      className="px-2.5 py-1.5 text-xs font-medium rounded-lg border border-[#DFDCEB] dark:border-[#372866] bg-white dark:bg-[#140E2A]"
-                    >
-                      <option value="PENDENTE">Pendente</option>
-                      <option value="EM_ANDAMENTO">Em andamento</option>
-                      <option value="RESOLVIDA">Resolvida</option>
-                    </select>
-                    <label className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg border border-[#DFDCEB] dark:border-[#372866] hover:bg-[#F7F5FC] dark:hover:bg-[#261B4B] cursor-pointer">
-                      <Paperclip className="w-3.5 h-3.5" />
-                      <span>Anexar</span>
-                      <input
-                        type="file"
-                        accept="image/png,image/jpeg,image/webp,application/pdf"
-                        className="hidden"
-                        onChange={(e) => {
-                          const file = e.target.files?.[0] || null;
-                          void handleUpload(oc, file);
-                          e.target.value = '';
-                        }}
-                      />
-                    </label>
-                  </div>
-                </div>
-
-                <p className="text-xs text-slate-700 dark:text-slate-300 leading-relaxed whitespace-pre-line">
-                  {oc.descricao}
-                </p>
-
-                <div className="flex flex-wrap gap-x-6 gap-y-1 text-[11px] text-slate-500 dark:text-slate-400">
-                  <span>Registrado por: {getUserName(oc.usuario_id)}</span>
-                  {oc.envolvidos && <span>Envolvidos: {oc.envolvidos}</span>}
-                  {oc.consequencias && <span>Consequências: {oc.consequencias}</span>}
-                  {oc.providencias && <span>Providências: {oc.providencias}</span>}
-                  <span className="font-mono">v{oc.versao}</span>
-                </div>
-
-                {oc.anexos && oc.anexos.length > 0 && (
-                  <div className="pt-2 flex flex-wrap gap-3">
-                    {oc.anexos.map((ax) => (
-                      <button
-                        key={ax.id}
-                        type="button"
-                        onClick={() =>
-                          void downloadAuthorizedFile(`/api/anexos/${ax.caminho}`, ax.nome)
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      <select
+                        value={oc.situacao}
+                        onChange={(e) =>
+                          void handleStatusChange(oc, e.target.value as SituacaoOcorrencia)
                         }
-                        className="inline-flex items-center gap-1.5 text-xs text-[#4E3596] dark:text-[#E4FE43] hover:underline cursor-pointer"
+                        className="px-2.5 py-1.5 text-xs font-medium rounded-lg border border-[#DFDCEB] dark:border-[#372866] bg-white dark:bg-[#140E2A]"
                       >
-                        <Paperclip className="w-3 h-3" />
-                        <span>{ax.nome}</span>
+                        <option value="PENDENTE">Pendente</option>
+                        <option value="EM_ANDAMENTO">Em andamento</option>
+                        <option value="RESOLVIDA">Resolvida</option>
+                      </select>
+                      <button
+                        type="button"
+                        onClick={() => (isEditing ? setEditingOcId(null) : startEdit(oc))}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg border border-[#DFDCEB] dark:border-[#372866] hover:bg-[#F7F5FC] dark:hover:bg-[#261B4B] cursor-pointer"
+                      >
+                        {isEditing ? <X className="w-3.5 h-3.5" /> : <Edit3 className="w-3.5 h-3.5" />}
+                        <span>{isEditing ? 'Cancelar' : 'Editar providências'}</span>
                       </button>
-                    ))}
+                      <label className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg border border-[#DFDCEB] dark:border-[#372866] hover:bg-[#F7F5FC] dark:hover:bg-[#261B4B] cursor-pointer">
+                        <Paperclip className="w-3.5 h-3.5" />
+                        <span>Anexar foto</span>
+                        <input
+                          type="file"
+                          accept="image/png,image/jpeg,image/webp,application/pdf"
+                          className="hidden"
+                          onChange={(e) => {
+                            const file = e.target.files?.[0] || null;
+                            void handleUpload(oc, file);
+                            e.target.value = '';
+                          }}
+                        />
+                      </label>
+                    </div>
                   </div>
-                )}
-              </div>
-            ))
+
+                  <p className="text-xs text-slate-700 dark:text-slate-300 leading-relaxed whitespace-pre-line">
+                    {oc.descricao}
+                  </p>
+
+                  {isEditing ? (
+                    <div className="p-4 rounded-lg bg-[#F7F5FC] dark:bg-[#140E2A] border border-[#E4E1F0] dark:border-[#2F2357] space-y-3">
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                        <div>
+                          <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-300 mb-1">
+                            Providências tomadas / atualização
+                          </label>
+                          <textarea
+                            rows={2}
+                            value={editProvidencias}
+                            onChange={(e) => setEditProvidencias(e.target.value)}
+                            placeholder="O que foi feito para resolver?"
+                            className="w-full px-3 py-2 text-xs rounded-lg border border-[#DFDCEB] dark:border-[#372866] bg-white dark:bg-[#1B1336]"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-300 mb-1">
+                            Consequências / impacto
+                          </label>
+                          <textarea
+                            rows={2}
+                            value={editConsequencias}
+                            onChange={(e) => setEditConsequencias(e.target.value)}
+                            placeholder="Ex.: Voltou a funcionar normalmente"
+                            className="w-full px-3 py-2 text-xs rounded-lg border border-[#DFDCEB] dark:border-[#372866] bg-white dark:bg-[#1B1336]"
+                          />
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap items-end justify-between gap-3">
+                        <div className="w-full sm:w-64">
+                          <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-300 mb-1">
+                            Responsável pela resolução
+                          </label>
+                          <select
+                            value={editResponsavelId}
+                            onChange={(e) => setEditResponsavelId(e.target.value)}
+                            className="w-full px-3 py-2 text-xs rounded-lg border border-[#DFDCEB] dark:border-[#372866] bg-white dark:bg-[#1B1336]"
+                          >
+                            <option value="">A definir</option>
+                            {state.funcionarios
+                              .filter((f) => f.ativo)
+                              .map((f) => (
+                                <option key={f.id} value={f.id}>
+                                  {f.nome}
+                                </option>
+                              ))}
+                          </select>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={savingEdit}
+                          onClick={() => void handleSaveEdit(oc)}
+                          className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg bg-[#362569] hover:bg-[#2A1C54] dark:bg-[#E4FE43] dark:hover:bg-[#d5f132] text-white dark:text-[#1D123D] disabled:opacity-50 cursor-pointer"
+                        >
+                          <Save className="w-3.5 h-3.5" />
+                          <span>{savingEdit ? 'Salvando...' : 'Salvar atualização'}</span>
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="flex flex-wrap gap-x-6 gap-y-1 text-[11px] text-slate-500 dark:text-slate-400">
+                      <span>Registrado por: {getUserName(oc.usuario_id)}</span>
+                      {oc.responsavel_id && <span>Responsável: {getFuncName(oc.responsavel_id)}</span>}
+                      {oc.envolvidos && <span>Envolvidos: {oc.envolvidos}</span>}
+                      {oc.consequencias && <span>Consequências: {oc.consequencias}</span>}
+                      {oc.providencias && (
+                        <span className="text-slate-700 dark:text-slate-200 font-medium">
+                          Providências: {oc.providencias}
+                        </span>
+                      )}
+                    </div>
+                  )}
+
+                  {oc.anexos && oc.anexos.length > 0 && (
+                    <div className="pt-2 flex flex-wrap gap-3">
+                      {oc.anexos.map((ax) => (
+                        <button
+                          key={ax.id}
+                          type="button"
+                          onClick={() =>
+                            void downloadAuthorizedFile(`/api/anexos/${ax.caminho}`, ax.nome)
+                          }
+                          className="inline-flex items-center gap-1.5 text-xs text-[#4E3596] dark:text-[#E4FE43] hover:underline cursor-pointer"
+                        >
+                          <Paperclip className="w-3 h-3" />
+                          <span>{ax.nome}</span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              );
+            })
           )}
         </div>
       </section>
