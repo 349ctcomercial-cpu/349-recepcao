@@ -1633,14 +1633,28 @@ export function createApiApp(options?: {
       if (idx === -1) {
         throw new Error('FORBIDDEN: Você não está listado como participante adicional deste turno.');
       }
-      if (list[idx].confirmado_em) {
+      const novaObjecao = data.objecao?.trim() || null;
+      const retirandoObjecao = Boolean(list[idx].confirmado_em && list[idx].objecao && !novaObjecao);
+
+      if (list[idx].confirmado_em && !retirandoObjecao) {
+        if (list[idx].objecao && novaObjecao) {
+          throw new Error('CONFLICT: Você já registrou uma objeção. Para alterar, clique em aceitar novamente sem objeção.');
+        }
         throw new Error('CONFLICT: Você já confirmou o fechamento deste turno.');
       }
 
+      const previousEntry = list[idx];
       const updatedEntry: ParticipanteTurnoRecord = {
-        ...list[idx],
+        ...previousEntry,
         confirmado_em: new Date().toISOString(),
-        objecao: data.objecao?.trim() || null,
+        objecao: novaObjecao,
+        ...(retirandoObjecao
+          ? {
+              objecao_resolvida_em: null,
+              objecao_resolvida_por: null,
+              objecao_resolucao_nota: null,
+            }
+          : {}),
       };
       const nextList = [...list];
       nextList[idx] = updatedEntry;
@@ -1649,8 +1663,8 @@ export function createApiApp(options?: {
 
       await appendAudit({
         tabela: 'turnos',
-        operacao: 'CONFIRMAR_PARTICIPACAO_TURNO',
-        anterior: { turno_id: turnoId, usuario_id: usuario.id, confirmado_em: null },
+        operacao: retirandoObjecao ? 'RECONFIRMAR_PARTICIPACAO_TURNO' : 'CONFIRMAR_PARTICIPACAO_TURNO',
+        anterior: { turno_id: turnoId, ...previousEntry },
         novo: { turno_id: turnoId, ...updatedEntry },
         usuario_id: usuario.id,
         usuario_login: usuario.login,
@@ -2581,6 +2595,52 @@ export function createApiApp(options?: {
       handleError(res, err);
     }
   });
+
+  app.delete(
+    '/api/passagens/:turnoId/interacoes/:interacaoId',
+    requireAuth,
+    async (req: AuthRequest, res) => {
+      try {
+        const turnoId = Number(req.params.turnoId);
+        const interacaoId = String(req.params.interacaoId || '').trim();
+        if (!Number.isInteger(turnoId) || turnoId <= 0 || !interacaoId) {
+          throw new Error('BAD_REQUEST: Identificador inválido.');
+        }
+        const { usuario, terminal } = req.auth!;
+        const sb = getSupabaseAdmin();
+        const map = await loadInteracoesMap(sb);
+        const key = String(turnoId);
+        const current = map[key] || [];
+        const removed = current.find((it) => it.id === interacaoId);
+        if (!removed) throw new Error('NOT_FOUND: Mensagem não encontrada.');
+        if (removed.usuario_id !== usuario.id && usuario.perfil !== 'ADMINISTRADOR') {
+          throw new Error('FORBIDDEN: Você só pode excluir seus próprios comentários ou contestações.');
+        }
+        const next = current.filter((it) => it.id !== interacaoId);
+        if (next.length > 0) map[key] = next;
+        else delete map[key];
+        await saveInteracoesMap(sb, map);
+
+        await appendAudit({
+          tabela: 'passagens_servico',
+          operacao:
+            removed.usuario_id === usuario.id
+              ? 'EXCLUIR_INTERACAO_PROPRIA'
+              : 'EXCLUIR_INTERACAO_ADMIN',
+          anterior: removed as unknown as Record<string, unknown>,
+          novo: null,
+          usuario_id: usuario.id,
+          usuario_login: usuario.login,
+          terminal,
+        });
+
+        await broadcastSync('passagem:interacao', { turno_id: turnoId });
+        res.json({ ok: true, id: interacaoId });
+      } catch (err) {
+        handleError(res, err);
+      }
+    }
+  );
 
   app.delete(
     '/api/admin/passagens/:turnoId/interacoes/:interacaoId',

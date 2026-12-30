@@ -205,7 +205,11 @@ export function PassagemView({
     }
   }
 
-  async function confirmarParticipacao(turnoId: number, comObjecao: boolean) {
+  async function confirmarParticipacao(
+    turnoId: number,
+    comObjecao: boolean,
+    retirandoObjecao = false
+  ) {
     const objecao = (objecaoByTurno[turnoId] || '').trim();
     if (comObjecao && !objecao) {
       const msg = 'Descreva sua objeção antes de enviar.';
@@ -231,9 +235,11 @@ export function PassagemView({
       });
       await onRefresh();
       onNotify(
-        comObjecao
-          ? `Confirmação com objeção registrada no turno #${turnoId}. O administrador será notificado.`
-          : `Você confirmou o fechamento do turno #${turnoId}!`,
+        retirandoObjecao
+          ? `Você aceitou o turno #${turnoId} novamente e sua objeção foi removida!`
+          : comObjecao
+            ? `Confirmação com objeção registrada no turno #${turnoId}. O administrador será notificado.`
+            : `Você confirmou o fechamento do turno #${turnoId}!`,
         'ok'
       );
     } catch (err) {
@@ -282,18 +288,18 @@ export function PassagemView({
     }
   }
 
-  async function excluirInteracaoAdmin(turnoId: number, interacaoId: string) {
+  async function excluirInteracao(turnoId: number, interacaoId: string) {
     const key = `${turnoId}:${interacaoId}`;
     setDeletingIntKey(key);
     try {
-      await apiRequest(`/api/admin/passagens/${turnoId}/interacoes/${encodeURIComponent(interacaoId)}`, {
+      await apiRequest(`/api/passagens/${turnoId}/interacoes/${encodeURIComponent(interacaoId)}`, {
         method: 'DELETE',
       });
       setConfirmDeleteIntKey(null);
       await onRefresh();
-      onNotify('Mensagem removida.', 'ok');
+      onNotify('Mensagem excluída.', 'ok');
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Erro ao remover mensagem.', 'err');
+      onNotify(err instanceof Error ? err.message : 'Erro ao excluir mensagem.', 'err');
     } finally {
       setDeletingIntKey(null);
     }
@@ -989,6 +995,21 @@ export function PassagemView({
                                     {formatDateTimeBR(pt.confirmado_em)}
                                   </span>
                                 )}
+                                {!isAdmin && pt.usuario_id === usuario.id && pt.objecao && (
+                                  <button
+                                    type="button"
+                                    disabled={busyParticipacaoTurno === p.turno_id}
+                                    onClick={() => void confirmarParticipacao(p.turno_id, false, true)}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold rounded-md bg-emerald-700 hover:bg-emerald-800 text-white disabled:opacity-50 cursor-pointer"
+                                  >
+                                    <CheckCircle2 className="w-3 h-3" />
+                                    <span>
+                                      {busyParticipacaoTurno === p.turno_id
+                                        ? 'Salvando...'
+                                        : 'Aceitar novamente (sem objeção)'}
+                                    </span>
+                                  </button>
+                                )}
                                 {isAdmin && pt.objecao && !objResolvida && !editingObj && (
                                   <button
                                     type="button"
@@ -1281,9 +1302,9 @@ export function PassagemView({
                                   {formatDateTimeBR(it.criado_em)}
                                 </span>
                               </div>
-                              {isAdmin && (
+                              {(isAdmin || it.usuario_id === usuario.id) && (
                                 <div className="inline-flex items-center gap-2">
-                                  {isContest && !contestResolvida && !editingContest && (
+                                  {isAdmin && isContest && !contestResolvida && !editingContest && (
                                     <button
                                       type="button"
                                       onClick={() => {
@@ -1305,7 +1326,7 @@ export function PassagemView({
                                       <button
                                         type="button"
                                         disabled={deletingIntKey === intKey}
-                                        onClick={() => void excluirInteracaoAdmin(p.turno_id, it.id)}
+                                        onClick={() => void excluirInteracao(p.turno_id, it.id)}
                                         className="px-2 py-0.5 text-[10px] font-semibold rounded bg-red-700 hover:bg-red-800 text-white cursor-pointer"
                                       >
                                         Confirmar
