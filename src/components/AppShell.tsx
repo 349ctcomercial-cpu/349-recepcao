@@ -26,6 +26,7 @@ import {
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { labelPerfil } from '../lib/format';
 import { getTabLabel, hasPerm, isModuleEnabled } from '../lib/permissions';
+import { PWAInstallButton } from './PWAInstallButton';
 import type {
   ModuloOpcionalKey,
   NotificacaoUrgente,
@@ -270,6 +271,7 @@ export function AppShell({
       </nav>
 
       <div className="p-4 border-t border-[#E4E1F0] dark:border-[#2F2357] shrink-0 space-y-2.5">
+        <PWAInstallButton />
         <button
           type="button"
           onClick={() => {

@@ -1,6 +1,7 @@
 import {
   AlertCircle,
   ArrowRight,
+  CheckCircle2,
   ChevronDown,
   ChevronUp,
   Edit3,
@@ -17,7 +18,7 @@ import {
   labelGravidade,
   labelSituacaoOcorrencia,
 } from '../../lib/format';
-import { compressImageFile } from '../../lib/permissions';
+import { compressImageFile, hasPerm } from '../../lib/permissions';
 import {
   CATEGORIAS_OCORRENCIA,
   type AppStatePayload,
@@ -63,9 +64,11 @@ export function OcorrenciasView({
   const [formError, setFormError] = useState<string | null>(null);
   const [confirmDeleteOcId, setConfirmDeleteOcId] = useState<number | null>(null);
   const [deletingOcId, setDeletingOcId] = useState<number | null>(null);
+  const [resolvingOcId, setResolvingOcId] = useState<number | null>(null);
   const [highlightedOcId, setHighlightedOcId] = useState<number | null>(null);
 
   const isAdmin = usuario.perfil === 'ADMINISTRADOR';
+  const canResolver = hasPerm(usuario, state.personalizacoes, 'resolver_ocorrencia');
 
   useEffect(() => {
     if (focusTarget?.tipo === 'ocorrencia') {
@@ -91,10 +94,12 @@ export function OcorrenciasView({
   const [savingEdit, setSavingEdit] = useState(false);
 
   const listaFiltrada = useMemo(() => {
-    return state.ocorrencias.filter((o) =>
-      filtroSituacao === 'TODAS' ? true : o.situacao === filtroSituacao
-    );
-  }, [state.ocorrencias, filtroSituacao]);
+    return state.ocorrencias.filter((o) => {
+      // Non-admin accounts only see active occurrences here; resolved ones stay inside the shift record and reports
+      if (!isAdmin && o.situacao === 'RESOLVIDA') return false;
+      return filtroSituacao === 'TODAS' ? true : o.situacao === filtroSituacao;
+    });
+  }, [state.ocorrencias, filtroSituacao, isAdmin]);
 
   async function handleCreate(e: React.FormEvent) {
     e.preventDefault();
@@ -147,6 +152,7 @@ export function OcorrenciasView({
   }
 
   async function handleStatusChange(oc: Ocorrencia, situacao: SituacaoOcorrencia) {
+    if (situacao === 'RESOLVIDA') setResolvingOcId(oc.id);
     try {
       await apiRequest(`/api/ocorrencias/${oc.id}`, {
         method: 'PATCH',
@@ -156,10 +162,19 @@ export function OcorrenciasView({
         },
       });
       await onRefresh();
-      onNotify(`Situação da ocorrência #${oc.id} atualizada.`, 'ok');
+      onNotify(
+        situacao === 'RESOLVIDA'
+          ? isAdmin
+            ? `Ocorrência #${oc.id} marcada como resolvida.`
+            : `Ocorrência #${oc.id} resolvida! Ela permanece salva no registro do turno e nos relatórios.`
+          : `Situação da ocorrência #${oc.id} atualizada.`,
+        'ok'
+      );
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Erro ao atualizar ocorrência.', 'err');
       await onRefresh();
+    } finally {
+      setResolvingOcId(null);
     }
   }
 
@@ -487,11 +502,16 @@ export function OcorrenciasView({
               Ocorrências registradas ({listaFiltrada.length})
             </h3>
             <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-              Altere a situação, anexe fotos (até 5 MB) ou clique em <strong>Editar providências</strong> para atualizar o andamento.
+              {isAdmin
+                ? 'Acompanhe todas as ocorrências, atualize providências ou marque como resolvida.'
+                : 'Quando marcada como resolvida, a ocorrência sai desta lista e permanece salva no registro do turno e nos relatórios.'}
             </p>
           </div>
           <div className="inline-flex flex-wrap items-center p-1 bg-slate-100 dark:bg-[#140E2A] rounded-lg border border-[#E4E1F0] dark:border-[#2F2357]">
-            {(['TODAS', 'PENDENTE', 'EM_ANDAMENTO', 'RESOLVIDA'] as const).map((st) => (
+            {(isAdmin
+              ? (['TODAS', 'PENDENTE', 'EM_ANDAMENTO', 'RESOLVIDA'] as const)
+              : (['TODAS', 'PENDENTE', 'EM_ANDAMENTO'] as const)
+            ).map((st) => (
               <button
                 key={st}
                 type="button"
@@ -511,12 +531,15 @@ export function OcorrenciasView({
         <div className="divide-y divide-[#EEEBF6] dark:divide-[#281E4A]">
           {listaFiltrada.length === 0 ? (
             <div className="py-10 text-center text-xs text-slate-500 dark:text-slate-400">
-              Nenhuma ocorrência encontrada para o filtro selecionado.
+              {!isAdmin && filtroSituacao === 'TODAS'
+                ? 'Nenhuma ocorrência em aberto no momento. Tudo certo!'
+                : 'Nenhuma ocorrência encontrada para o filtro selecionado.'}
             </div>
           ) : (
             listaFiltrada.map((oc) => {
               const isEditing = editingOcId === oc.id;
               const isHighlighted = highlightedOcId === oc.id;
+              const isResolvida = oc.situacao === 'RESOLVIDA';
               return (
                 <div
                   key={oc.id}
@@ -524,7 +547,9 @@ export function OcorrenciasView({
                   className={`p-5 space-y-3 transition-colors ${
                     isHighlighted
                       ? 'bg-amber-50 dark:bg-amber-900/30 ring-2 ring-inset ring-amber-500'
-                      : ''
+                      : isResolvida
+                        ? 'bg-emerald-50/40 dark:bg-emerald-950/15'
+                        : ''
                   }`}
                 >
                   <div className="flex flex-col md:flex-row md:items-start justify-between gap-3">
@@ -538,14 +563,16 @@ export function OcorrenciasView({
                         <span className="mx-1.5">·</span>
                         <span
                           className={`font-semibold ${
-                            oc.gravidade === 'CRITICA' || oc.gravidade === 'ALTA'
-                              ? 'text-red-700 dark:text-red-400'
-                              : oc.gravidade === 'MEDIA'
-                                ? 'text-amber-700 dark:text-amber-400'
-                                : 'text-slate-600 dark:text-slate-300'
+                            isResolvida
+                              ? 'text-emerald-700 dark:text-emerald-400'
+                              : oc.gravidade === 'CRITICA' || oc.gravidade === 'ALTA'
+                                ? 'text-red-700 dark:text-red-400'
+                                : oc.gravidade === 'MEDIA'
+                                  ? 'text-amber-700 dark:text-amber-400'
+                                  : 'text-slate-600 dark:text-slate-300'
                           }`}
                         >
-                          {labelGravidade(oc.gravidade)}
+                          {isResolvida ? 'Resolvida' : labelGravidade(oc.gravidade)}
                         </span>
                         <span className="mx-1.5">·</span>
                         <span className="font-mono">{formatDateTimeBR(oc.criado_em)}</span>
@@ -556,6 +583,25 @@ export function OcorrenciasView({
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      {!isResolvida && canResolver && (
+                        <button
+                          type="button"
+                          disabled={resolvingOcId === oc.id}
+                          onClick={() => void handleStatusChange(oc, 'RESOLVIDA')}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white disabled:opacity-50 cursor-pointer"
+                        >
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          <span>
+                            {resolvingOcId === oc.id ? 'Resolvendo...' : 'Marcar como resolvida'}
+                          </span>
+                        </button>
+                      )}
+                      {isResolvida && (
+                        <span className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold rounded-lg bg-emerald-100 dark:bg-emerald-950/50 text-emerald-800 dark:text-emerald-300">
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          <span>Resolvida</span>
+                        </span>
+                      )}
                       <select
                         value={oc.situacao}
                         onChange={(e) =>
@@ -565,7 +611,7 @@ export function OcorrenciasView({
                       >
                         <option value="PENDENTE">Pendente</option>
                         <option value="EM_ANDAMENTO">Em andamento</option>
-                        <option value="RESOLVIDA">Resolvida</option>
+                        {canResolver && <option value="RESOLVIDA">Resolvida</option>}
                       </select>
                       <button
                         type="button"

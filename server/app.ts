@@ -841,6 +841,9 @@ export function createApiApp(options?: {
         passagens_interacoes: parseJsonObject<InteracaoPassagemRecord[]>(
           configSistema.passagens_interacoes
         ),
+        ressalvas_resolvidas: parseJsonObject<RessalvaResolvidaRecord>(
+          configSistema.passagens_ressalvas_resolvidas
+        ),
         achados_perdidos: parseAchadosConfig(configSistema.achados_perdidos),
         personalizacoes: parsePersonalizacoesConfig(configSistema.personalizacoes_admin),
         terminais_conectados: getTerminals(),
@@ -854,6 +857,9 @@ export function createApiApp(options?: {
     usuario_id: number;
     confirmado_em: string | null;
     objecao: string | null;
+    objecao_resolvida_em?: string | null;
+    objecao_resolvida_por?: number | null;
+    objecao_resolucao_nota?: string | null;
     adicionado_por: number;
     adicionado_em: string;
   };
@@ -864,6 +870,15 @@ export function createApiApp(options?: {
     usuario_id: number;
     texto: string;
     criado_em: string;
+    resolvida_em?: string | null;
+    resolvida_por?: number | null;
+    resolucao_nota?: string | null;
+  };
+
+  type RessalvaResolvidaRecord = {
+    resolvida_em: string;
+    resolvida_por: number;
+    nota: string | null;
   };
 
   type ItemAchadoPerdidoRecord = {
@@ -1199,6 +1214,20 @@ export function createApiApp(options?: {
     sb: ReturnType<typeof getSupabaseAdmin>,
     map: Record<string, InteracaoPassagemRecord[]>
   ) => saveJsonMap(sb, 'passagens_interacoes', map, 'Erro ao salvar interação na passagem');
+
+  const loadRessalvasResolvidasMap = (sb: ReturnType<typeof getSupabaseAdmin>) =>
+    loadJsonMap<RessalvaResolvidaRecord>(sb, 'passagens_ressalvas_resolvidas');
+
+  const saveRessalvasResolvidasMap = (
+    sb: ReturnType<typeof getSupabaseAdmin>,
+    map: Record<string, RessalvaResolvidaRecord>
+  ) =>
+    saveJsonMap(
+      sb,
+      'passagens_ressalvas_resolvidas',
+      map,
+      'Erro ao salvar resolução de ressalva'
+    );
 
   app.post('/api/turnos/abrir', requireAuth, async (req: AuthRequest, res) => {
     try {
@@ -2593,6 +2622,146 @@ export function createApiApp(options?: {
     }
   );
 
+  app.post(
+    '/api/admin/turnos/:turnoId/participantes/:usuarioId/resolver-objecao',
+    requireAuth,
+    requireRole('ADMINISTRADOR'),
+    async (req: AuthRequest, res) => {
+      try {
+        const turnoId = Number(req.params.turnoId);
+        const usuarioId = Number(req.params.usuarioId);
+        if (!Number.isInteger(turnoId) || turnoId <= 0 || !Number.isInteger(usuarioId) || usuarioId <= 0) {
+          throw new Error('BAD_REQUEST: Identificador inválido.');
+        }
+        const schema = z.object({ nota: z.string().max(600).nullable().optional() });
+        const data = schema.parse(req.body || {});
+        const sb = getSupabaseAdmin();
+        const map = await loadParticipantesMap(sb);
+        const key = String(turnoId);
+        const list = map[key] || [];
+        const idx = list.findIndex((p) => p.usuario_id === usuarioId);
+        if (idx === -1 || !list[idx].objecao) {
+          throw new Error('NOT_FOUND: Objeção não encontrada neste turno.');
+        }
+        const updated: ParticipanteTurnoRecord = {
+          ...list[idx],
+          objecao_resolvida_em: new Date().toISOString(),
+          objecao_resolvida_por: req.auth!.usuario.id,
+          objecao_resolucao_nota: compactNullableText(data.nota, 500),
+        };
+        const nextList = [...list];
+        nextList[idx] = updated;
+        map[key] = nextList;
+        await saveParticipantesMap(sb, map);
+
+        await appendAudit({
+          tabela: 'turnos',
+          operacao: 'RESOLVER_OBJECAO_ADMIN',
+          anterior: { turno_id: turnoId, usuario_id: usuarioId, objecao: list[idx].objecao },
+          novo: { turno_id: turnoId, usuario_id: usuarioId, nota: updated.objecao_resolucao_nota },
+          usuario_id: req.auth!.usuario.id,
+          usuario_login: req.auth!.usuario.login,
+          terminal: req.auth!.terminal,
+        });
+
+        await broadcastSync('turno:participacao-confirmada', { turno_id: turnoId });
+        res.json(updated);
+      } catch (err) {
+        handleError(res, err);
+      }
+    }
+  );
+
+  app.post(
+    '/api/admin/passagens/:turnoId/interacoes/:interacaoId/resolver',
+    requireAuth,
+    requireRole('ADMINISTRADOR'),
+    async (req: AuthRequest, res) => {
+      try {
+        const turnoId = Number(req.params.turnoId);
+        const interacaoId = String(req.params.interacaoId || '').trim();
+        if (!Number.isInteger(turnoId) || turnoId <= 0 || !interacaoId) {
+          throw new Error('BAD_REQUEST: Identificador inválido.');
+        }
+        const schema = z.object({ nota: z.string().max(600).nullable().optional() });
+        const data = schema.parse(req.body || {});
+        const sb = getSupabaseAdmin();
+        const map = await loadInteracoesMap(sb);
+        const key = String(turnoId);
+        const list = map[key] || [];
+        const idx = list.findIndex((it) => it.id === interacaoId);
+        if (idx === -1) {
+          throw new Error('NOT_FOUND: Contestação não encontrada.');
+        }
+        const updated: InteracaoPassagemRecord = {
+          ...list[idx],
+          resolvida_em: new Date().toISOString(),
+          resolvida_por: req.auth!.usuario.id,
+          resolucao_nota: compactNullableText(data.nota, 500),
+        };
+        const nextList = [...list];
+        nextList[idx] = updated;
+        map[key] = nextList;
+        await saveInteracoesMap(sb, map);
+
+        await appendAudit({
+          tabela: 'passagens_servico',
+          operacao: 'RESOLVER_CONTESTACAO_ADMIN',
+          anterior: { turno_id: turnoId, interacao_id: interacaoId },
+          novo: { turno_id: turnoId, interacao_id: interacaoId, nota: updated.resolucao_nota },
+          usuario_id: req.auth!.usuario.id,
+          usuario_login: req.auth!.usuario.login,
+          terminal: req.auth!.terminal,
+        });
+
+        await broadcastSync('passagem:interacao', { turno_id: turnoId });
+        res.json(updated);
+      } catch (err) {
+        handleError(res, err);
+      }
+    }
+  );
+
+  app.post(
+    '/api/admin/passagens/:turnoId/resolver-ressalva',
+    requireAuth,
+    requireRole('ADMINISTRADOR'),
+    async (req: AuthRequest, res) => {
+      try {
+        const turnoId = Number(req.params.turnoId);
+        if (!Number.isInteger(turnoId) || turnoId <= 0) {
+          throw new Error('BAD_REQUEST: ID de turno inválido.');
+        }
+        const schema = z.object({ nota: z.string().max(600).nullable().optional() });
+        const data = schema.parse(req.body || {});
+        const sb = getSupabaseAdmin();
+        const map = await loadRessalvasResolvidasMap(sb);
+        const rec: RessalvaResolvidaRecord = {
+          resolvida_em: new Date().toISOString(),
+          resolvida_por: req.auth!.usuario.id,
+          nota: compactNullableText(data.nota, 500),
+        };
+        map[String(turnoId)] = rec;
+        await saveRessalvasResolvidasMap(sb, map);
+
+        await appendAudit({
+          tabela: 'passagens_servico',
+          operacao: 'RESOLVER_RESSALVA_ADMIN',
+          anterior: { turno_id: turnoId },
+          novo: { turno_id: turnoId, nota: rec.nota },
+          usuario_id: req.auth!.usuario.id,
+          usuario_login: req.auth!.usuario.login,
+          terminal: req.auth!.terminal,
+        });
+
+        await broadcastSync('passagem:confirmada', { turno_id: turnoId });
+        res.json(rec);
+      } catch (err) {
+        handleError(res, err);
+      }
+    }
+  );
+
   app.post('/api/pendencias/:id/resolver', requireAuth, async (req: AuthRequest, res) => {
     try {
       const id = Number(req.params.id);
@@ -3933,6 +4102,7 @@ export function createApiApp(options?: {
             'turnos_participantes',
             'turnos_recebido_de',
             'passagens_interacoes',
+            'passagens_ressalvas_resolvidas',
             'achados_perdidos',
           ]);
       }

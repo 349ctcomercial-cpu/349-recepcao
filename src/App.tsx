@@ -409,13 +409,13 @@ export default function App() {
       }
     }
 
-    // 3. CRITICA: Objeções de participantes em fechamentos
+    // 3. CRITICA: Objeções de participantes em fechamentos (apenas não resolvidas)
     for (const [tIdStr, parts] of Object.entries(state.turnos_participantes || {})) {
       const tId = Number(tIdStr);
       const t = state.turnos.find((x) => x.id === tId);
       if (!t) continue;
       for (const pt of parts) {
-        if (pt.objecao) {
+        if (pt.objecao && !pt.objecao_resolvida_em) {
           const emPass = hasPass(tId);
           list.push({
             id: `part-obj-${tId}-${pt.usuario_id}`,
@@ -430,11 +430,11 @@ export default function App() {
       }
     }
 
-    // 3b. CRITICA: Contestações / reclamações nos cards de passagem
+    // 3b. CRITICA: Contestações / reclamações nos cards de passagem (apenas não resolvidas)
     for (const [tIdStr, interacoes] of Object.entries(state.passagens_interacoes || {})) {
       const tId = Number(tIdStr);
       for (const it of interacoes) {
-        if (it.tipo === 'CONTESTACAO') {
+        if (it.tipo === 'CONTESTACAO' && !it.resolvida_em) {
           list.push({
             id: `pass-contest-${tId}-${it.id}`,
             severidade: 'CRITICA',
@@ -463,9 +463,10 @@ export default function App() {
       }
     }
 
-    // 5. ALTA: Passagens recebidas com ressalvas
+    // 5. ALTA: Passagens recebidas com ressalvas (apenas não resolvidas)
     for (const p of state.passagens_servico) {
-      if (p.status === 'RECEBIDA_COM_RESSALVAS') {
+      const ressResolvida = Boolean(state.ressalvas_resolvidas?.[String(p.turno_id)]);
+      if (p.status === 'RECEBIDA_COM_RESSALVAS' && !ressResolvida) {
         list.push({
           id: `pass-ress-${p.id}`,
           severidade: 'ALTA',

@@ -95,12 +95,13 @@ export function TurnoView({
   );
 
   const meusTurnosPendentesConfirmacao = useMemo(() => {
+    if (usuario.perfil === 'ADMINISTRADOR') return [];
     return state.turnos.filter((t) => {
       if (t.status !== 'ENCERRADO') return false;
       const list = state.turnos_participantes?.[String(t.id)] || [];
       return list.some((p) => p.usuario_id === usuario.id && !p.confirmado_em);
     });
-  }, [state.turnos, state.turnos_participantes, usuario.id]);
+  }, [state.turnos, state.turnos_participantes, usuario.id, usuario.perfil]);
 
   // Smart lookup: prefer latest shift on the SAME dataOp, otherwise latest closed shift prior to dataOp
   const turnoAnterior = useMemo(() => {
@@ -1139,8 +1140,12 @@ export function TurnoView({
                   const selected = turnoAtivo?.id === t.id;
                   const canSelect = t.status !== 'ENCERRADO';
                   const parts = state.turnos_participantes?.[String(t.id)] || [];
-                  const pendentesPart = parts.filter((pt) => !pt.confirmado_em);
-                  const comObjecao = parts.filter((pt) => Boolean(pt.objecao));
+                  const partsNaoAdmin = parts.filter((pt) => {
+                    const u = state.usuarios.find((x) => x.id === pt.usuario_id);
+                    return u?.perfil !== 'ADMINISTRADOR';
+                  });
+                  const pendentesPart = partsNaoAdmin.filter((pt) => !pt.confirmado_em);
+                  const comObjecao = parts.filter((pt) => Boolean(pt.objecao) && !pt.objecao_resolvida_em);
                   const isHighlighted = highlightedTurnoId === t.id;
                   return (
                     <tr

@@ -141,6 +141,7 @@ export function DashboardView({
   );
 
   const passagensAguardandoParaMim = useMemo(() => {
+    if (usuario.perfil === 'ADMINISTRADOR') return [];
     return state.passagens_servico.filter((p) => {
       if (p.status !== 'AGUARDANDO') return false;
       const turno = state.turnos.find((t) => t.id === p.turno_id);
@@ -151,15 +152,16 @@ export function DashboardView({
         parts.some((pt) => pt.usuario_id === usuario.id);
       return !isEquipeSaida;
     });
-  }, [state.passagens_servico, state.turnos, state.turnos_participantes, usuario.id]);
+  }, [state.passagens_servico, state.turnos, state.turnos_participantes, usuario.id, usuario.perfil]);
 
   const meusTurnosSemConfirmar = useMemo(() => {
+    if (usuario.perfil === 'ADMINISTRADOR') return [];
     return state.turnos.filter((t) => {
       if (t.status !== 'ENCERRADO') return false;
       const parts = state.turnos_participantes?.[String(t.id)] || [];
       return parts.some((pt) => pt.usuario_id === usuario.id && !pt.confirmado_em);
     });
-  }, [state.turnos, state.turnos_participantes, usuario.id]);
+  }, [state.turnos, state.turnos_participantes, usuario.id, usuario.perfil]);
 
   const checklistAtivoPendente = useMemo(() => {
     if (!turnoAtivo || state.personalizacoes?.aviso_checklist_antes_fechar === false) return 0;

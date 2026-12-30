@@ -80,6 +80,9 @@ export interface ParticipanteTurno {
   usuario_id: number;
   confirmado_em: string | null;
   objecao: string | null;
+  objecao_resolvida_em?: string | null;
+  objecao_resolvida_por?: number | null;
+  objecao_resolucao_nota?: string | null;
   adicionado_por: number;
   adicionado_em: string;
 }
@@ -224,6 +227,15 @@ export interface InteracaoPassagem {
   usuario_id: number;
   texto: string;
   criado_em: string;
+  resolvida_em?: string | null;
+  resolvida_por?: number | null;
+  resolucao_nota?: string | null;
+}
+
+export interface RessalvaResolvida {
+  resolvida_em: string;
+  resolvida_por: number;
+  nota: string | null;
 }
 
 export interface ItemAchadoPerdido {
@@ -338,6 +350,7 @@ export interface AppStatePayload {
   turnos_participantes: Record<string, ParticipanteTurno[]>;
   turnos_recebido_de: Record<string, number[]>;
   passagens_interacoes: Record<string, InteracaoPassagem[]>;
+  ressalvas_resolvidas?: Record<string, RessalvaResolvida>;
   achados_perdidos: ItemAchadoPerdido[];
   personalizacoes: PersonalizacoesAdmin;
   terminais_conectados: TerminalConectado[];

@@ -63,8 +63,21 @@ export function PassagemView({
   const [busyInteracaoTurno, setBusyInteracaoTurno] = useState<number | null>(null);
   const [confirmDeleteIntKey, setConfirmDeleteIntKey] = useState<string | null>(null);
   const [deletingIntKey, setDeletingIntKey] = useState<string | null>(null);
+  const [resolvingPendId, setResolvingPendId] = useState<number | null>(null);
+  const [resolvingOcId, setResolvingOcId] = useState<number | null>(null);
+  const [resolveTarget, setResolveTarget] = useState<
+    | { kind: 'objecao'; turnoId: number; usuarioId: number }
+    | { kind: 'contestacao'; turnoId: number; interacaoId: string }
+    | { kind: 'ressalva'; turnoId: number }
+    | null
+  >(null);
+  const [resolveNote, setResolveNote] = useState('');
+  const [busyResolve, setBusyResolve] = useState(false);
 
   const isAdmin = usuario.perfil === 'ADMINISTRADOR';
+  const canResolveOc = hasPerm(usuario, state.personalizacoes, 'resolver_ocorrencia');
+  const isUserAdmin = (uid: number | null | undefined) =>
+    Boolean(uid && state.usuarios.find((u) => u.id === uid)?.perfil === 'ADMINISTRADOR');
 
   useEffect(() => {
     if (focusTarget?.tipo === 'passagem') {
@@ -128,12 +141,32 @@ export function PassagemView({
   }
 
   async function resolverPendencia(id: number) {
+    setResolvingPendId(id);
     try {
       await apiRequest(`/api/pendencias/${id}/resolver`, { method: 'POST' });
       await onRefresh();
       onNotify('Pendência marcada como resolvida.', 'ok');
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Erro ao resolver pendência.', 'err');
+    } finally {
+      setResolvingPendId(null);
+    }
+  }
+
+  async function resolverOcorrencia(ocId: number, versao: number) {
+    setResolvingOcId(ocId);
+    try {
+      await apiRequest(`/api/ocorrencias/${ocId}`, {
+        method: 'PATCH',
+        body: { versao, situacao: 'RESOLVIDA' },
+      });
+      await onRefresh();
+      onNotify('Ocorrência marcada como resolvida.', 'ok');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Erro ao resolver ocorrência.', 'err');
+      await onRefresh();
+    } finally {
+      setResolvingOcId(null);
     }
   }
 
@@ -266,14 +299,50 @@ export function PassagemView({
     }
   }
 
+  async function confirmarResolucaoAdmin() {
+    if (!resolveTarget) return;
+    setBusyResolve(true);
+    const nota = resolveNote.trim() || null;
+    try {
+      if (resolveTarget.kind === 'objecao') {
+        await apiRequest(
+          `/api/admin/turnos/${resolveTarget.turnoId}/participantes/${resolveTarget.usuarioId}/resolver-objecao`,
+          { method: 'POST', body: { nota } }
+        );
+        onNotify('Objeção resolvida!', 'ok');
+      } else if (resolveTarget.kind === 'contestacao') {
+        await apiRequest(
+          `/api/admin/passagens/${resolveTarget.turnoId}/interacoes/${encodeURIComponent(resolveTarget.interacaoId)}/resolver`,
+          { method: 'POST', body: { nota } }
+        );
+        onNotify('Contestação resolvida!', 'ok');
+      } else {
+        await apiRequest(
+          `/api/admin/passagens/${resolveTarget.turnoId}/resolver-ressalva`,
+          { method: 'POST', body: { nota } }
+        );
+        onNotify('Ressalva resolvida!', 'ok');
+      }
+      setResolveTarget(null);
+      setResolveNote('');
+      await onRefresh();
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Erro ao resolver item.', 'err');
+    } finally {
+      setBusyResolve(false);
+    }
+  }
+
+  const passagemTurnoIds = new Set(state.passagens_servico.map((p) => p.turno_id));
   const pendenciasAbertas = state.pendencias.filter((p) => !p.resolvida_em);
+  const pendenciasOrfas = pendenciasAbertas.filter((p) => !passagemTurnoIds.has(p.turno_id));
   const aguardandoCount = state.passagens_servico.filter((p) => p.status === 'AGUARDANDO').length;
   const confirmadasCount = state.passagens_servico.filter((p) => p.status !== 'AGUARDANDO').length;
   const pendentesEquipeCount = Object.entries(state.turnos_participantes || {}).reduce(
     (acc, [tId, list]) => {
       const t = state.turnos.find((x) => x.id === Number(tId));
       if (!t || t.status !== 'ENCERRADO') return acc;
-      return acc + list.filter((pt) => !pt.confirmado_em).length;
+      return acc + list.filter((pt) => !pt.confirmado_em && !isUserAdmin(pt.usuario_id)).length;
     },
     0
   );
@@ -337,17 +406,17 @@ export function PassagemView({
         </div>
       </section>
 
-      {/* Pending items transmitted across shifts */}
-      {pendenciasAbertas.length > 0 && (
+      {/* Fallback only for orphan pending items without a shift handover card */}
+      {pendenciasOrfas.length > 0 && (
         <section className="bg-white dark:bg-[#1B1336] border border-amber-200 dark:border-amber-900/60 rounded-xl p-6">
           <h2 className="text-sm font-semibold text-amber-800 dark:text-amber-300 mb-1">
-            Recados e pendências transmitidas em aberto ({pendenciasAbertas.length})
+            Pendências sem passagem vinculada ({pendenciasOrfas.length})
           </h2>
           <p className="text-xs text-slate-500 dark:text-slate-400 mb-3">
-            Clique em <strong>Resolver</strong> assim que concluir a tarefa deixada pelo turno anterior.
+            Clique em <strong>Resolver</strong> assim que concluir a tarefa.
           </p>
           <div className="divide-y divide-[#EEEBF6] dark:divide-[#281E4A]">
-            {pendenciasAbertas.map((pend) => (
+            {pendenciasOrfas.map((pend) => (
               <div key={pend.id} className="py-2.5 flex items-center justify-between gap-4">
                 <div className="text-xs">
                   <div className="text-slate-900 dark:text-slate-100 font-medium">
@@ -360,11 +429,12 @@ export function PassagemView({
                 <div className="flex items-center gap-2 shrink-0">
                   <button
                     type="button"
+                    disabled={resolvingPendId === pend.id}
                     onClick={() => void resolverPendencia(pend.id)}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-emerald-300 dark:border-emerald-800 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 whitespace-nowrap cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-emerald-300 dark:border-emerald-800 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 whitespace-nowrap disabled:opacity-50 cursor-pointer"
                   >
                     <CheckCircle2 className="w-3.5 h-3.5" />
-                    <span>Resolver</span>
+                    <span>{resolvingPendId === pend.id ? 'Salvando...' : 'Resolver'}</span>
                   </button>
                   {isAdmin &&
                     (confirmDeletePendId === pend.id ? (
@@ -435,9 +505,19 @@ export function PassagemView({
               turno?.usuario_id === usuario.id ||
               participantes.some((pt) => pt.usuario_id === usuario.id);
             const interacoes = state.passagens_interacoes?.[String(p.turno_id)] || [];
-            const temContestacao = interacoes.some((it) => it.tipo === 'CONTESTACAO');
-            const pendentesPart = participantes.filter((pt) => !pt.confirmado_em);
-            const comObjecao = participantes.filter((pt) => Boolean(pt.objecao));
+            const ressalvaResolvida = state.ressalvas_resolvidas?.[String(p.turno_id)];
+            const temContestacao = interacoes.some(
+              (it) => it.tipo === 'CONTESTACAO' && !it.resolvida_em
+            );
+            const temRessalvaPendente =
+              p.status === 'RECEBIDA_COM_RESSALVAS' && Boolean(p.ressalvas) && !ressalvaResolvida;
+            const participantesConfirmaveis = participantes.filter(
+              (pt) => !isUserAdmin(pt.usuario_id)
+            );
+            const pendentesPart = participantesConfirmaveis.filter((pt) => !pt.confirmado_em);
+            const comObjecao = participantes.filter(
+              (pt) => Boolean(pt.objecao) && !pt.objecao_resolvida_em
+            );
             const meuRegistroPart = participantes.find((pt) => pt.usuario_id === usuario.id);
             const isHighlighted = highlightedTurnoId === p.turno_id;
             const tipoDraft = interacaoTipoByTurno[p.turno_id] || 'COMENTARIO';
@@ -453,7 +533,7 @@ export function PassagemView({
                 className={`rounded-xl p-6 space-y-4 border-2 transition-all ${
                   isHighlighted
                     ? 'ring-4 ring-amber-400/70 dark:ring-[#E4FE43]/60 border-amber-500 dark:border-[#E4FE43] bg-amber-50/30 dark:bg-[#241A47]'
-                    : temDivergencia || comObjecao.length > 0 || temContestacao
+                    : temDivergencia || comObjecao.length > 0 || temContestacao || temRessalvaPendente
                       ? 'bg-red-50/40 dark:bg-red-950/20 border-red-400 dark:border-red-700'
                       : 'bg-white dark:bg-[#1B1336] border-[#E4E1F0] dark:border-[#2F2357]'
                 }`}
@@ -494,7 +574,7 @@ export function PassagemView({
                   <div className="flex flex-wrap items-center gap-3">
                     <div
                       className={`inline-flex items-center gap-1.5 text-xs font-semibold ${
-                        p.status === 'RECEBIDA'
+                        p.status === 'RECEBIDA' || (p.status === 'RECEBIDA_COM_RESSALVAS' && ressalvaResolvida)
                           ? 'text-emerald-700 dark:text-emerald-400'
                           : p.status === 'AGUARDANDO'
                             ? 'text-amber-700 dark:text-amber-400'
@@ -502,7 +582,11 @@ export function PassagemView({
                       }`}
                     >
                       {locked && <Lock className="w-3.5 h-3.5" />}
-                      <span>{labelStatusPassagem(p.status)}</span>
+                      <span>
+                        {p.status === 'RECEBIDA_COM_RESSALVAS' && ressalvaResolvida
+                          ? 'Recebida (ressalva resolvida)'
+                          : labelStatusPassagem(p.status)}
+                      </span>
                     </div>
                     {isAdmin &&
                       (confirmDeletePassId === p.id ? (
@@ -595,18 +679,89 @@ export function PassagemView({
                 )}
 
                 {pends.length > 0 && (
-                  <div className="text-xs space-y-1.5 bg-amber-50 dark:bg-amber-950/35 p-4 rounded-lg border-l-4 border-amber-500">
-                    <div className="font-bold text-amber-900 dark:text-amber-300">
-                      Pendências transmitidas ({pendsAbertasTurno} em aberto)
+                  <div
+                    className={`text-xs space-y-2 p-4 rounded-lg border-l-4 ${
+                      pendsAbertasTurno > 0
+                        ? 'bg-amber-50 dark:bg-amber-950/35 border-amber-500'
+                        : 'bg-emerald-50/70 dark:bg-emerald-950/25 border-emerald-500'
+                    }`}
+                  >
+                    <div
+                      className={`font-bold ${
+                        pendsAbertasTurno > 0
+                          ? 'text-amber-900 dark:text-amber-300'
+                          : 'text-emerald-800 dark:text-emerald-300'
+                      }`}
+                    >
+                      Pendências transmitidas ({pendsAbertasTurno} em aberto de {pends.length})
                     </div>
-                    {pends.map((pd) => (
-                      <div key={pd.id} className="text-amber-950 dark:text-amber-100">
-                        • <strong>{pd.descricao}</strong>{' '}
-                        <span className="opacity-75">
-                          ({pd.resolvida_em ? 'Resolvida' : 'Em aberto'})
-                        </span>
-                      </div>
-                    ))}
+                    <div className="space-y-2">
+                      {pends.map((pd) => (
+                        <div
+                          key={pd.id}
+                          className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-white/75 dark:bg-[#140E2A]/75 px-3 py-2 rounded-lg border border-[#E4E1F0]/80 dark:border-[#2F2357]"
+                        >
+                          <div className="min-w-0">
+                            <div className="font-medium text-slate-900 dark:text-slate-100">
+                              {pd.descricao}
+                            </div>
+                            <div className="text-[11px] mt-0.5">
+                              {pd.resolvida_em ? (
+                                <span className="text-emerald-700 dark:text-emerald-400 font-semibold">
+                                  Resolvida em {formatDateTimeBR(pd.resolvida_em)}
+                                </span>
+                              ) : (
+                                <span className="text-amber-800 dark:text-amber-300 font-semibold">
+                                  Em aberto · {formatDateTimeBR(pd.criado_em)}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            {!pd.resolvida_em && (
+                              <button
+                                type="button"
+                                disabled={resolvingPendId === pd.id}
+                                onClick={() => void resolverPendencia(pd.id)}
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-[11px] font-semibold rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white disabled:opacity-50 whitespace-nowrap cursor-pointer"
+                              >
+                                <CheckCircle2 className="w-3.5 h-3.5" />
+                                <span>{resolvingPendId === pd.id ? 'Salvando...' : 'Resolver'}</span>
+                              </button>
+                            )}
+                            {isAdmin &&
+                              (confirmDeletePendId === pd.id ? (
+                                <div className="inline-flex items-center gap-1">
+                                  <button
+                                    type="button"
+                                    disabled={deletingPendId === pd.id}
+                                    onClick={() => void handleAdminExcluirPendencia(pd.id)}
+                                    className="px-2 py-1 text-[11px] font-semibold rounded-lg bg-red-700 hover:bg-red-800 text-white disabled:opacity-50 cursor-pointer"
+                                  >
+                                    {deletingPendId === pd.id ? '...' : 'Confirmar'}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmDeletePendId(null)}
+                                    className="px-2 py-1 text-[11px] font-medium rounded-lg border border-[#DFDCEB] dark:border-[#372866] cursor-pointer"
+                                  >
+                                    Cancelar
+                                  </button>
+                                </div>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeletePendId(pd.id)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-medium rounded-lg border border-red-200 dark:border-red-900/60 text-red-700 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 cursor-pointer"
+                                >
+                                  <Trash2 className="w-3 h-3" />
+                                  <span>Excluir</span>
+                                </button>
+                              ))}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
                   </div>
                 )}
 
@@ -624,18 +779,86 @@ export function PassagemView({
                   </div>
                 )}
 
-                {ocs.length > 0 && (
-                  <div className="text-xs space-y-1.5 bg-[#F7F5FC] dark:bg-[#140E2A] p-3.5 rounded-lg border border-[#E4E1F0] dark:border-[#2F2357]">
-                    <div className="font-bold text-slate-800 dark:text-slate-200">
-                      Ocorrências registradas neste turno ({ocs.length}):
-                    </div>
-                    {ocs.map((o) => (
-                      <div key={o.id} className="text-slate-700 dark:text-slate-300">
-                        • <strong>{o.titulo}</strong> ({o.categoria}): {o.descricao}
+                {ocs.length > 0 && (() => {
+                  const ocsAbertas = ocs.filter((o) => o.situacao !== 'RESOLVIDA').length;
+                  return (
+                    <div
+                      className={`text-xs space-y-2 p-4 rounded-lg border ${
+                        ocsAbertas > 0
+                          ? 'bg-amber-50/70 dark:bg-amber-950/20 border-amber-300 dark:border-amber-800/70'
+                          : 'bg-emerald-50/60 dark:bg-emerald-950/20 border-emerald-200 dark:border-emerald-800/60'
+                      }`}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="font-bold text-slate-900 dark:text-slate-100">
+                          Ocorrências registradas neste turno ({ocs.length})
+                        </div>
+                        <span
+                          className={`text-[11px] font-semibold ${
+                            ocsAbertas > 0
+                              ? 'text-amber-800 dark:text-amber-300'
+                              : 'text-emerald-700 dark:text-emerald-400'
+                          }`}
+                        >
+                          {ocsAbertas > 0
+                            ? `${ocsAbertas} em aberto`
+                            : 'Todas resolvidas'}
+                        </span>
                       </div>
-                    ))}
-                  </div>
-                )}
+                      <div className="space-y-2">
+                        {ocs.map((o) => {
+                          const ocResolvida = o.situacao === 'RESOLVIDA';
+                          return (
+                            <div
+                              key={o.id}
+                              className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-white/80 dark:bg-[#140E2A]/80 px-3 py-2.5 rounded-lg border border-[#E4E1F0]/80 dark:border-[#2F2357]"
+                            >
+                              <div className="min-w-0 space-y-0.5">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <strong className="text-slate-900 dark:text-white">{o.titulo}</strong>
+                                  <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                                    ({o.categoria})
+                                  </span>
+                                  <span
+                                    className={`text-[10px] font-bold uppercase tracking-wide px-1.5 py-0.5 rounded ${
+                                      ocResolvida
+                                        ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/70 dark:text-emerald-300'
+                                        : o.situacao === 'EM_ANDAMENTO'
+                                          ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/70 dark:text-amber-300'
+                                          : 'bg-red-100 text-red-800 dark:bg-red-950/70 dark:text-red-300'
+                                    }`}
+                                  >
+                                    {ocResolvida
+                                      ? 'Resolvida'
+                                      : o.situacao === 'EM_ANDAMENTO'
+                                        ? 'Em andamento'
+                                        : 'Pendente'}
+                                  </span>
+                                </div>
+                                <div className="text-slate-700 dark:text-slate-300 leading-relaxed">
+                                  {o.descricao}
+                                </div>
+                              </div>
+                              {!ocResolvida && canResolveOc && (
+                                <button
+                                  type="button"
+                                  disabled={resolvingOcId === o.id}
+                                  onClick={() => void resolverOcorrencia(o.id, o.versao)}
+                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-[11px] font-semibold rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer"
+                                >
+                                  <CheckCircle2 className="w-3.5 h-3.5" />
+                                  <span>
+                                    {resolvingOcId === o.id ? 'Resolvendo...' : 'Marcar como resolvida'}
+                                  </span>
+                                </button>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })()}
 
                 {(() => {
                   const achadosTurno = (state.achados_perdidos || []).filter(
@@ -706,7 +929,7 @@ export function PassagemView({
                         <span>Confirmação de quem trabalhou neste turno</span>
                       </div>
                       <span className="font-mono text-[11px] font-semibold">
-                        {participantes.length - pendentesPart.length}/{participantes.length} confirmaram
+                        {participantesConfirmaveis.length - pendentesPart.length}/{participantesConfirmaveis.length} confirmaram
                       </span>
                     </div>
 
@@ -717,38 +940,108 @@ export function PassagemView({
                       </div>
                     )}
 
-                    <div className="space-y-1.5">
-                      {participantes.map((pt) => (
-                        <div
-                          key={pt.usuario_id}
-                          className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 text-[11px] text-slate-700 dark:text-slate-200"
-                        >
-                          <div>
-                            <strong>{getUserName(pt.usuario_id)}</strong>:{' '}
-                            {!pt.confirmado_em ? (
-                              <span className="text-amber-800 dark:text-amber-300 font-medium">
-                                Aguardando análise e confirmação
-                              </span>
-                            ) : pt.objecao ? (
-                              <span className="text-red-700 dark:text-red-300 font-semibold">
-                                Confirmou com objeção — “{pt.objecao}”
-                              </span>
-                            ) : (
-                              <span className="text-emerald-700 dark:text-emerald-400 font-medium">
-                                Confirmou o fechamento (de acordo)
-                              </span>
+                    <div className="space-y-2">
+                      {participantes.map((pt) => {
+                        const partIsAdmin = isUserAdmin(pt.usuario_id);
+                        const objResolvida = Boolean(pt.objecao && pt.objecao_resolvida_em);
+                        const editingObj =
+                          resolveTarget?.kind === 'objecao' &&
+                          resolveTarget.turnoId === p.turno_id &&
+                          resolveTarget.usuarioId === pt.usuario_id;
+                        return (
+                          <div
+                            key={pt.usuario_id}
+                            className="space-y-1.5 text-[11px] text-slate-700 dark:text-slate-200"
+                          >
+                            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1.5">
+                              <div>
+                                <strong>{getUserName(pt.usuario_id)}</strong>:{' '}
+                                {partIsAdmin && !pt.objecao ? (
+                                  <span className="text-slate-500 dark:text-slate-400 font-medium">
+                                    Administrador (não precisa confirmar)
+                                  </span>
+                                ) : !pt.confirmado_em ? (
+                                  <span className="text-amber-800 dark:text-amber-300 font-medium">
+                                    Aguardando análise e confirmação
+                                  </span>
+                                ) : pt.objecao ? (
+                                  objResolvida ? (
+                                    <span className="text-emerald-700 dark:text-emerald-400 font-medium">
+                                      Objeção resolvida — “{pt.objecao}”
+                                      {pt.objecao_resolucao_nota
+                                        ? ` (Resolução: ${pt.objecao_resolucao_nota})`
+                                        : ''}
+                                    </span>
+                                  ) : (
+                                    <span className="text-red-700 dark:text-red-300 font-semibold">
+                                      Confirmou com objeção — “{pt.objecao}”
+                                    </span>
+                                  )
+                                ) : (
+                                  <span className="text-emerald-700 dark:text-emerald-400 font-medium">
+                                    Confirmou o fechamento (de acordo)
+                                  </span>
+                                )}
+                              </div>
+                              <div className="flex items-center gap-2 shrink-0">
+                                {pt.confirmado_em && (
+                                  <span className="font-mono text-slate-500 dark:text-slate-400">
+                                    {formatDateTimeBR(pt.confirmado_em)}
+                                  </span>
+                                )}
+                                {isAdmin && pt.objecao && !objResolvida && !editingObj && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setResolveTarget({
+                                        kind: 'objecao',
+                                        turnoId: p.turno_id,
+                                        usuarioId: pt.usuario_id,
+                                      });
+                                      setResolveNote('');
+                                    }}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold rounded-md bg-emerald-700 hover:bg-emerald-800 text-white cursor-pointer"
+                                  >
+                                    <CheckCircle2 className="w-3 h-3" />
+                                    <span>Resolver objeção</span>
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                            {editingObj && (
+                              <div className="flex flex-col sm:flex-row gap-2 bg-white dark:bg-[#140E2A] p-2.5 rounded-lg border border-emerald-300 dark:border-emerald-800">
+                                <input
+                                  type="text"
+                                  value={resolveNote}
+                                  onChange={(e) => setResolveNote(e.target.value)}
+                                  placeholder="Observação da resolução (opcional)..."
+                                  className="flex-1 px-2.5 py-1.5 text-xs rounded-md border border-[#DFDCEB] dark:border-[#372866] bg-white dark:bg-[#1B1336]"
+                                />
+                                <div className="flex items-center gap-1.5 shrink-0">
+                                  <button
+                                    type="button"
+                                    disabled={busyResolve}
+                                    onClick={() => void confirmarResolucaoAdmin()}
+                                    className="px-3 py-1.5 text-[11px] font-semibold rounded-md bg-emerald-700 hover:bg-emerald-800 text-white disabled:opacity-50 cursor-pointer"
+                                  >
+                                    {busyResolve ? 'Salvando...' : 'Confirmar'}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setResolveTarget(null)}
+                                    className="px-2.5 py-1.5 text-[11px] rounded-md border border-[#DFDCEB] dark:border-[#372866] cursor-pointer"
+                                  >
+                                    Cancelar
+                                  </button>
+                                </div>
+                              </div>
                             )}
                           </div>
-                          {pt.confirmado_em && (
-                            <span className="font-mono text-slate-500 dark:text-slate-400">
-                              {formatDateTimeBR(pt.confirmado_em)}
-                            </span>
-                          )}
-                        </div>
-                      ))}
+                        );
+                      })}
                     </div>
 
-                    {meuRegistroPart && !meuRegistroPart.confirmado_em && turno?.status === 'ENCERRADO' && (
+                    {!isAdmin && meuRegistroPart && !meuRegistroPart.confirmado_em && turno?.status === 'ENCERRADO' && (
                       <div className="mt-3 pt-3 border-t border-amber-300/60 dark:border-amber-800/60 space-y-2.5">
                         <div className="font-semibold text-slate-900 dark:text-white">
                           Sua confirmação de participação neste turno
@@ -801,19 +1094,87 @@ export function PassagemView({
                 )}
 
                 {locked ? (
-                  <div className="pt-3 border-t border-[#EEEBF6] dark:border-[#281E4A] text-xs text-slate-600 dark:text-slate-400 flex flex-wrap gap-x-6 gap-y-1">
-                    <span>
-                      Recebido por (próximo turno):{' '}
-                      <strong className="text-slate-900 dark:text-white">
-                        {getUserName(p.recebido_por)}
-                      </strong>
-                    </span>
-                    <span className="font-mono">{formatDateTimeBR(p.recebida_em)}</span>
+                  <div className="pt-3 border-t border-[#EEEBF6] dark:border-[#281E4A] text-xs text-slate-600 dark:text-slate-400 space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap gap-x-6 gap-y-1">
+                        <span>
+                          Recebido por (próximo turno):{' '}
+                          <strong className="text-slate-900 dark:text-white">
+                            {getUserName(p.recebido_por)}
+                          </strong>
+                        </span>
+                        <span className="font-mono">{formatDateTimeBR(p.recebida_em)}</span>
+                      </div>
+                      {isAdmin &&
+                        temRessalvaPendente &&
+                        !(resolveTarget?.kind === 'ressalva' && resolveTarget.turnoId === p.turno_id) && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setResolveTarget({ kind: 'ressalva', turnoId: p.turno_id });
+                              setResolveNote('');
+                            }}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold rounded-md bg-emerald-700 hover:bg-emerald-800 text-white cursor-pointer"
+                          >
+                            <CheckCircle2 className="w-3 h-3" />
+                            <span>Resolver ressalva</span>
+                          </button>
+                        )}
+                    </div>
                     {p.ressalvas && (
-                      <span className="text-red-700 dark:text-red-400 font-medium">
-                        Ressalvas: {p.ressalvas}
-                      </span>
+                      <div
+                        className={
+                          ressalvaResolvida
+                            ? 'text-emerald-700 dark:text-emerald-400 font-medium'
+                            : 'text-red-700 dark:text-red-400 font-medium'
+                        }
+                      >
+                        {ressalvaResolvida ? 'Ressalva resolvida' : 'Ressalvas'}: {p.ressalvas}
+                        {ressalvaResolvida && (
+                          <span className="text-[11px] opacity-85">
+                            {' '}
+                            · Resolvida por {getUserName(ressalvaResolvida.resolvida_por)} em{' '}
+                            {formatDateTimeBR(ressalvaResolvida.resolvida_em)}
+                            {ressalvaResolvida.nota ? ` (${ressalvaResolvida.nota})` : ''}
+                          </span>
+                        )}
+                      </div>
                     )}
+                    {resolveTarget?.kind === 'ressalva' && resolveTarget.turnoId === p.turno_id && (
+                      <div className="flex flex-col sm:flex-row gap-2 bg-white dark:bg-[#140E2A] p-2.5 rounded-lg border border-emerald-300 dark:border-emerald-800">
+                        <input
+                          type="text"
+                          value={resolveNote}
+                          onChange={(e) => setResolveNote(e.target.value)}
+                          placeholder="Observação da resolução da ressalva (opcional)..."
+                          className="flex-1 px-2.5 py-1.5 text-xs rounded-md border border-[#DFDCEB] dark:border-[#372866] bg-white dark:bg-[#1B1336]"
+                        />
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            disabled={busyResolve}
+                            onClick={() => void confirmarResolucaoAdmin()}
+                            className="px-3 py-1.5 text-[11px] font-semibold rounded-md bg-emerald-700 hover:bg-emerald-800 text-white disabled:opacity-50 cursor-pointer"
+                          >
+                            {busyResolve ? 'Salvando...' : 'Confirmar'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setResolveTarget(null)}
+                            className="px-2.5 py-1.5 text-[11px] rounded-md border border-[#DFDCEB] dark:border-[#372866] cursor-pointer"
+                          >
+                            Cancelar
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                ) : isAdmin ? (
+                  <div className="pt-3 border-t border-[#EEEBF6] dark:border-[#281E4A] flex items-start gap-2 text-xs text-slate-600 dark:text-slate-300 bg-[#F7F5FC] dark:bg-[#140E2A] p-3 rounded-lg border border-[#E4E1F0] dark:border-[#2F2357]">
+                    <UserCheck className="w-4 h-4 shrink-0 text-[#4E3596] dark:text-[#E4FE43] mt-0.5" />
+                    <span>
+                      Como administrador, você não precisa confirmar o recebimento do turno. A confirmação deve ser feita por alguém do <strong>próximo turno</strong>.
+                    </span>
                   </div>
                 ) : isEquipeSaida ? (
                   <div className="pt-3 border-t border-[#EEEBF6] dark:border-[#281E4A] flex items-start gap-2 text-xs text-slate-600 dark:text-slate-300 bg-[#F7F5FC] dark:bg-[#140E2A] p-3 rounded-lg border border-[#E4E1F0] dark:border-[#2F2357]">
@@ -881,62 +1242,130 @@ export function PassagemView({
                     <div className="space-y-2">
                       {interacoes.map((it) => {
                         const isContest = it.tipo === 'CONTESTACAO';
+                        const contestResolvida = isContest && Boolean(it.resolvida_em);
                         const intKey = `${p.turno_id}:${it.id}`;
+                        const editingContest =
+                          resolveTarget?.kind === 'contestacao' &&
+                          resolveTarget.turnoId === p.turno_id &&
+                          resolveTarget.interacaoId === it.id;
                         return (
                           <div
                             key={it.id}
-                            className={`p-3 rounded-lg border text-xs space-y-1 ${
-                              isContest
+                            className={`p-3 rounded-lg border text-xs space-y-1.5 ${
+                              isContest && !contestResolvida
                                 ? 'bg-red-50 dark:bg-red-950/40 border-red-300 dark:border-red-800 text-red-950 dark:text-red-100'
-                                : 'bg-[#F7F5FC] dark:bg-[#140E2A] border-[#E4E1F0] dark:border-[#2F2357] text-slate-800 dark:text-slate-200'
+                                : contestResolvida
+                                  ? 'bg-emerald-50/70 dark:bg-emerald-950/25 border-emerald-200 dark:border-emerald-800 text-slate-800 dark:text-slate-200'
+                                  : 'bg-[#F7F5FC] dark:bg-[#140E2A] border-[#E4E1F0] dark:border-[#2F2357] text-slate-800 dark:text-slate-200'
                             }`}
                           >
                             <div className="flex flex-wrap items-center justify-between gap-2">
-                              <div className="flex items-center gap-2">
+                              <div className="flex flex-wrap items-center gap-2">
                                 <span
                                   className={`text-[10px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded ${
-                                    isContest
+                                    isContest && !contestResolvida
                                       ? 'bg-red-600 text-white'
-                                      : 'bg-[#362569] text-white dark:bg-[#E4FE43] dark:text-[#1D123D]'
+                                      : contestResolvida
+                                        ? 'bg-emerald-700 text-white'
+                                        : 'bg-[#362569] text-white dark:bg-[#E4FE43] dark:text-[#1D123D]'
                                   }`}
                                 >
-                                  {isContest ? 'Contestação' : 'Comentário'}
+                                  {isContest
+                                    ? contestResolvida
+                                      ? 'Contestação resolvida'
+                                      : 'Contestação'
+                                    : 'Comentário'}
                                 </span>
                                 <span className="font-semibold">{getUserName(it.usuario_id)}</span>
                                 <span className="text-[11px] font-mono opacity-70">
                                   {formatDateTimeBR(it.criado_em)}
                                 </span>
                               </div>
-                              {isAdmin &&
-                                (confirmDeleteIntKey === intKey ? (
-                                  <span className="inline-flex items-center gap-1.5">
+                              {isAdmin && (
+                                <div className="inline-flex items-center gap-2">
+                                  {isContest && !contestResolvida && !editingContest && (
                                     <button
                                       type="button"
-                                      disabled={deletingIntKey === intKey}
-                                      onClick={() => void excluirInteracaoAdmin(p.turno_id, it.id)}
-                                      className="px-2 py-0.5 text-[10px] font-semibold rounded bg-red-700 hover:bg-red-800 text-white cursor-pointer"
+                                      onClick={() => {
+                                        setResolveTarget({
+                                          kind: 'contestacao',
+                                          turnoId: p.turno_id,
+                                          interacaoId: it.id,
+                                        });
+                                        setResolveNote('');
+                                      }}
+                                      className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-semibold rounded bg-emerald-700 hover:bg-emerald-800 text-white cursor-pointer"
                                     >
-                                      Confirmar
+                                      <CheckCircle2 className="w-3 h-3" />
+                                      <span>Resolver contestação</span>
                                     </button>
+                                  )}
+                                  {confirmDeleteIntKey === intKey ? (
+                                    <span className="inline-flex items-center gap-1.5">
+                                      <button
+                                        type="button"
+                                        disabled={deletingIntKey === intKey}
+                                        onClick={() => void excluirInteracaoAdmin(p.turno_id, it.id)}
+                                        className="px-2 py-0.5 text-[10px] font-semibold rounded bg-red-700 hover:bg-red-800 text-white cursor-pointer"
+                                      >
+                                        Confirmar
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => setConfirmDeleteIntKey(null)}
+                                        className="px-2 py-0.5 text-[10px] rounded border border-[#DFDCEB] dark:border-[#372866] cursor-pointer"
+                                      >
+                                        Cancelar
+                                      </button>
+                                    </span>
+                                  ) : (
                                     <button
                                       type="button"
-                                      onClick={() => setConfirmDeleteIntKey(null)}
-                                      className="px-2 py-0.5 text-[10px] rounded border border-[#DFDCEB] dark:border-[#372866] cursor-pointer"
+                                      onClick={() => setConfirmDeleteIntKey(intKey)}
+                                      className="text-[11px] text-red-700 dark:text-red-400 hover:underline cursor-pointer"
                                     >
-                                      Cancelar
+                                      Excluir
                                     </button>
-                                  </span>
-                                ) : (
-                                  <button
-                                    type="button"
-                                    onClick={() => setConfirmDeleteIntKey(intKey)}
-                                    className="text-[11px] text-red-700 dark:text-red-400 hover:underline cursor-pointer"
-                                  >
-                                    Excluir
-                                  </button>
-                                ))}
+                                  )}
+                                </div>
+                              )}
                             </div>
                             <p className="whitespace-pre-line leading-relaxed">{it.texto}</p>
+                            {contestResolvida && it.resolvida_em && (
+                              <div className="text-[11px] text-emerald-700 dark:text-emerald-400 font-medium">
+                                Resolvida por {getUserName(it.resolvida_por)} em{' '}
+                                {formatDateTimeBR(it.resolvida_em)}
+                                {it.resolucao_nota ? ` — ${it.resolucao_nota}` : ''}
+                              </div>
+                            )}
+                            {editingContest && (
+                              <div className="flex flex-col sm:flex-row gap-2 bg-white dark:bg-[#140E2A] p-2.5 rounded-lg border border-emerald-300 dark:border-emerald-800">
+                                <input
+                                  type="text"
+                                  value={resolveNote}
+                                  onChange={(e) => setResolveNote(e.target.value)}
+                                  placeholder="Observação da resolução (opcional)..."
+                                  className="flex-1 px-2.5 py-1.5 text-xs rounded-md border border-[#DFDCEB] dark:border-[#372866] bg-white dark:bg-[#1B1336]"
+                                />
+                                <div className="flex items-center gap-1.5 shrink-0">
+                                  <button
+                                    type="button"
+                                    disabled={busyResolve}
+                                    onClick={() => void confirmarResolucaoAdmin()}
+                                    className="px-3 py-1.5 text-[11px] font-semibold rounded-md bg-emerald-700 hover:bg-emerald-800 text-white disabled:opacity-50 cursor-pointer"
+                                  >
+                                    {busyResolve ? 'Salvando...' : 'Confirmar'}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setResolveTarget(null)}
+                                    className="px-2.5 py-1.5 text-[11px] rounded-md border border-[#DFDCEB] dark:border-[#372866] cursor-pointer"
+                                  >
+                                    Cancelar
+                                  </button>
+                                </div>
+                              </div>
+                            )}
                           </div>
                         );
                       })}
