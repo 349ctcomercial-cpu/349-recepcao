@@ -317,7 +317,12 @@ export function OcorrenciasView({
                 onChange={(e) => setCategoria(e.target.value)}
                 className="w-full px-3 py-2 text-sm rounded-lg border border-[#DFDCEB] dark:border-[#372866] bg-white dark:bg-[#140E2A]"
               >
-                {CATEGORIAS_OCORRENCIA.map((c) => (
+                {Array.from(
+                  new Set([
+                    ...CATEGORIAS_OCORRENCIA,
+                    ...(state.personalizacoes?.categorias_ocorrencia_custom || []),
+                  ])
+                ).map((c) => (
                   <option key={c} value={c}>
                     {c}
                   </option>

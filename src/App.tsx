@@ -6,6 +6,7 @@ import { AchadosPerdidosView } from './components/views/AchadosPerdidosView';
 import { AdminView } from './components/views/AdminView';
 import { AuditoriaView } from './components/views/AuditoriaView';
 import { ChecklistView } from './components/views/ChecklistView';
+import { CustomPageView } from './components/views/CustomPageView';
 import { DashboardView } from './components/views/DashboardView';
 import { FinanceiroView } from './components/views/FinanceiroView';
 import { HistoricoView } from './components/views/HistoricoView';
@@ -17,6 +18,7 @@ import { TurnoView } from './components/views/TurnoView';
 import { apiRequest, getAuthToken, setAuthToken, setCurrentTerminal } from './lib/api';
 import { getSavedTerminal } from './lib/drafts';
 import { formatBRL, formatDateBR } from './lib/format';
+import { hasPerm } from './lib/permissions';
 import { supabase } from './lib/supabase';
 import type {
   AppStatePayload,
@@ -66,6 +68,8 @@ export default function App() {
   );
   const [toast, setToast] = useState<{ msg: string; type: 'ok' | 'err' } | null>(null);
   const toastTimer = useRef<number | null>(null);
+  const refreshingRef = useRef(false);
+  const refreshPendingRef = useRef(false);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -77,6 +81,19 @@ export default function App() {
       // ignore
     }
   }, [dark]);
+
+  // Apply Admin-configured accent palette & compact layout cleanly
+  useEffect(() => {
+    const root = document.documentElement;
+    const accent = state?.personalizacoes?.tema_destaque || 'roxo349';
+    if (accent === 'roxo349') root.removeAttribute('data-accent');
+    else root.setAttribute('data-accent', accent);
+    if (state?.personalizacoes?.compactar_layout) {
+      root.setAttribute('data-compact', 'true');
+    } else {
+      root.removeAttribute('data-compact');
+    }
+  }, [state?.personalizacoes?.tema_destaque, state?.personalizacoes?.compactar_layout]);
 
   // Restore Supabase session & subscribe to token refreshes
   useEffect(() => {
@@ -168,6 +185,11 @@ export default function App() {
 
   const refreshState = useCallback(async () => {
     if (!getAuthToken()) return;
+    if (refreshingRef.current) {
+      refreshPendingRef.current = true;
+      return;
+    }
+    refreshingRef.current = true;
     try {
       const data = await apiRequest<AppStatePayload>('/api/state');
       setState(data);
@@ -187,6 +209,12 @@ export default function App() {
         setAuthToken(null);
         setSession(null);
         setState(null);
+      }
+    } finally {
+      refreshingRef.current = false;
+      if (refreshPendingRef.current) {
+        refreshPendingRef.current = false;
+        void refreshState();
       }
     }
   }, []);
@@ -569,7 +597,7 @@ export default function App() {
       openPendingCount={openPendingCount}
       activeShiftLabel={activeShiftLabel}
       notificacoes={notificacoesUrgentes}
-      showAchados={state ? state.personalizacoes?.habilitar_achados_perdidos !== false : true}
+      personalizacoes={state?.personalizacoes}
       onSelectNotificacao={(n) =>
         handleOpenFocus({ route: n.route, tipo: n.targetTipo, id: n.targetId })
       }
@@ -653,11 +681,15 @@ export default function App() {
               onNotify={notify}
             />
           )}
-          {route === 'historico' && <HistoricoView state={state} />}
-          {route === 'relatorios' && <RelatoriosView state={state} onNotify={notify} />}
-          {route === 'auditoria' &&
-            (session.usuario.perfil === 'ADMINISTRADOR' ||
-              session.usuario.perfil === 'GERENCIA') && <AuditoriaView state={state} />}
+          {route === 'historico' && hasPerm(session.usuario, state.personalizacoes, 'ver_historico') && (
+            <HistoricoView state={state} />
+          )}
+          {route === 'relatorios' && hasPerm(session.usuario, state.personalizacoes, 'ver_relatorios') && (
+            <RelatoriosView state={state} onNotify={notify} />
+          )}
+          {route === 'auditoria' && hasPerm(session.usuario, state.personalizacoes, 'ver_auditoria') && (
+            <AuditoriaView state={state} />
+          )}
           {route === 'admin' && session.usuario.perfil === 'ADMINISTRADOR' && (
             <AdminView
               state={state}
@@ -677,6 +709,18 @@ export default function App() {
               onNotify={notify}
             />
           )}
+          {route.startsWith('custom:') && (() => {
+            const pageId = route.slice('custom:'.length);
+            const pg = state.personalizacoes?.paginas_customizadas?.find((p) => p.id === pageId);
+            if (!pg) {
+              return (
+                <div className="py-12 text-center text-xs text-slate-500 dark:text-slate-400">
+                  Esta página foi removida ou não está mais disponível.
+                </div>
+              );
+            }
+            return <CustomPageView pagina={pg} onRefresh={refreshState} onNotify={notify} />;
+          })()}
         </>
       )}
 

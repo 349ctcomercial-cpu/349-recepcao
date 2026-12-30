@@ -826,6 +826,54 @@ export function createApiApp(options?: {
     entregue_para: string | null;
   };
 
+  type PermissaoKey =
+    | 'abrir_turno'
+    | 'fechar_turno'
+    | 'lancar_caixa'
+    | 'lancar_retirada'
+    | 'lancar_ajuste'
+    | 'preencher_checklist'
+    | 'registrar_ocorrencia'
+    | 'resolver_ocorrencia'
+    | 'confirmar_passagem'
+    | 'comentar_passagem'
+    | 'registrar_achados'
+    | 'editar_achados'
+    | 'devolver_achados'
+    | 'ver_historico'
+    | 'ver_relatorios'
+    | 'ver_auditoria'
+    | 'exportar_csv';
+
+  type ModuloOpcionalKey =
+    | 'checklist'
+    | 'financeiro'
+    | 'ocorrencias'
+    | 'passagem'
+    | 'achados'
+    | 'historico'
+    | 'relatorios';
+
+  type ItemPaginaCustomizadaRecord = {
+    id: string;
+    texto: string;
+    feito: boolean;
+    atualizado_por?: number | null;
+    atualizado_em?: string | null;
+  };
+
+  type PaginaCustomizadaRecord = {
+    id: string;
+    titulo: string;
+    descricao: string;
+    tipo: 'ANOTACOES' | 'LISTA_TAREFAS' | 'LINK';
+    visivel_para: Array<'ADMINISTRADOR' | 'GERENCIA' | 'FUNCIONARIO'>;
+    conteudo: string;
+    url_externa: string;
+    itens: ItemPaginaCustomizadaRecord[];
+    criado_em: string;
+  };
+
   type PersonalizacoesAdminRecord = {
     valor_inicial_padrao: number;
     mensagem_boas_vindas: string;
@@ -836,6 +884,70 @@ export function createApiApp(options?: {
     alertar_abertura_diferenca: boolean;
     alertar_checklist_recorrente: boolean;
     valor_minimo_alerta_caixa: number;
+    tema_destaque: 'roxo349' | 'indigo' | 'grafite' | 'petroleo';
+    compactar_layout: boolean;
+    exigir_observacao_diferenca_caixa: boolean;
+    exigir_checklist_para_fechar: boolean;
+    permitir_multiplos_participantes: boolean;
+    permitir_funcionario_data_passada: boolean;
+    categorias_ocorrencia_custom: string[];
+    modulos_ativos: Record<ModuloOpcionalKey, boolean>;
+    nomes_abas: Partial<Record<ModuloOpcionalKey | 'dashboard' | 'turno', string>>;
+    permissoes: {
+      FUNCIONARIO: Record<PermissaoKey, boolean>;
+      GERENCIA: Record<PermissaoKey, boolean>;
+    };
+    paginas_customizadas: PaginaCustomizadaRecord[];
+  };
+
+  const DEFAULT_PERMS_FUNC: Record<PermissaoKey, boolean> = {
+    abrir_turno: true,
+    fechar_turno: true,
+    lancar_caixa: true,
+    lancar_retirada: true,
+    lancar_ajuste: true,
+    preencher_checklist: true,
+    registrar_ocorrencia: true,
+    resolver_ocorrencia: true,
+    confirmar_passagem: true,
+    comentar_passagem: true,
+    registrar_achados: true,
+    editar_achados: true,
+    devolver_achados: true,
+    ver_historico: true,
+    ver_relatorios: true,
+    ver_auditoria: false,
+    exportar_csv: true,
+  };
+
+  const DEFAULT_PERMS_GER: Record<PermissaoKey, boolean> = {
+    abrir_turno: true,
+    fechar_turno: true,
+    lancar_caixa: true,
+    lancar_retirada: true,
+    lancar_ajuste: true,
+    preencher_checklist: true,
+    registrar_ocorrencia: true,
+    resolver_ocorrencia: true,
+    confirmar_passagem: true,
+    comentar_passagem: true,
+    registrar_achados: true,
+    editar_achados: true,
+    devolver_achados: true,
+    ver_historico: true,
+    ver_relatorios: true,
+    ver_auditoria: true,
+    exportar_csv: true,
+  };
+
+  const DEFAULT_MODULOS: Record<ModuloOpcionalKey, boolean> = {
+    checklist: true,
+    financeiro: true,
+    ocorrencias: true,
+    passagem: true,
+    achados: true,
+    historico: true,
+    relatorios: true,
   };
 
   const DEFAULT_PERSONALIZACOES: PersonalizacoesAdminRecord = {
@@ -848,6 +960,20 @@ export function createApiApp(options?: {
     alertar_abertura_diferenca: false,
     alertar_checklist_recorrente: false,
     valor_minimo_alerta_caixa: 0,
+    tema_destaque: 'roxo349',
+    compactar_layout: false,
+    exigir_observacao_diferenca_caixa: true,
+    exigir_checklist_para_fechar: false,
+    permitir_multiplos_participantes: true,
+    permitir_funcionario_data_passada: false,
+    categorias_ocorrencia_custom: [],
+    modulos_ativos: { ...DEFAULT_MODULOS },
+    nomes_abas: {},
+    permissoes: {
+      FUNCIONARIO: { ...DEFAULT_PERMS_FUNC },
+      GERENCIA: { ...DEFAULT_PERMS_GER },
+    },
+    paginas_customizadas: [],
   };
 
   const parseAchadosConfig = (raw?: string): ItemAchadoPerdidoRecord[] => {
@@ -862,20 +988,71 @@ export function createApiApp(options?: {
   };
 
   const parsePersonalizacoesConfig = (raw?: string): PersonalizacoesAdminRecord => {
-    if (!raw) return { ...DEFAULT_PERSONALIZACOES };
+    if (!raw) {
+      return {
+        ...DEFAULT_PERSONALIZACOES,
+        modulos_ativos: { ...DEFAULT_MODULOS },
+        nomes_abas: {},
+        permissoes: {
+          FUNCIONARIO: { ...DEFAULT_PERMS_FUNC },
+          GERENCIA: { ...DEFAULT_PERMS_GER },
+        },
+        paginas_customizadas: [],
+      };
+    }
     try {
-      const parsed = JSON.parse(raw);
+      const parsed = JSON.parse(raw) as Partial<PersonalizacoesAdminRecord>;
       if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
         return {
           ...DEFAULT_PERSONALIZACOES,
-          ...(parsed as Partial<PersonalizacoesAdminRecord>),
+          ...parsed,
+          categorias_ocorrencia_custom: Array.isArray(parsed.categorias_ocorrencia_custom)
+            ? parsed.categorias_ocorrencia_custom.filter((c) => typeof c === 'string')
+            : [],
+          modulos_ativos: {
+            ...DEFAULT_MODULOS,
+            ...(parsed.modulos_ativos || {}),
+          },
+          nomes_abas:
+            parsed.nomes_abas && typeof parsed.nomes_abas === 'object' ? parsed.nomes_abas : {},
+          permissoes: {
+            FUNCIONARIO: {
+              ...DEFAULT_PERMS_FUNC,
+              ...(parsed.permissoes?.FUNCIONARIO || {}),
+            },
+            GERENCIA: {
+              ...DEFAULT_PERMS_GER,
+              ...(parsed.permissoes?.GERENCIA || {}),
+            },
+          },
+          paginas_customizadas: Array.isArray(parsed.paginas_customizadas)
+            ? parsed.paginas_customizadas
+            : [],
         };
       }
     } catch {
       // ignore malformed JSON
     }
-    return { ...DEFAULT_PERSONALIZACOES };
+    return {
+      ...DEFAULT_PERSONALIZACOES,
+      modulos_ativos: { ...DEFAULT_MODULOS },
+      nomes_abas: {},
+      permissoes: {
+        FUNCIONARIO: { ...DEFAULT_PERMS_FUNC },
+        GERENCIA: { ...DEFAULT_PERMS_GER },
+      },
+      paginas_customizadas: [],
+    };
   };
+
+  function userHasPerm(
+    perfil: 'ADMINISTRADOR' | 'GERENCIA' | 'FUNCIONARIO',
+    pers: PersonalizacoesAdminRecord,
+    key: PermissaoKey
+  ): boolean {
+    if (perfil === 'ADMINISTRADOR') return true;
+    return pers.permissoes[perfil][key];
+  }
 
   async function loadAchadosList(
     sb: ReturnType<typeof getSupabaseAdmin>
@@ -981,6 +1158,11 @@ export function createApiApp(options?: {
       const { usuario, terminal } = req.auth!;
       const sb = getSupabaseAdmin();
 
+      const pers = await loadPersonalizacoes(sb);
+      if (!userHasPerm(usuario.perfil, pers, 'abrir_turno')) {
+        throw new Error('FORBIDDEN: Seu tipo de conta não tem permissão para abrir turnos.');
+      }
+
       const hojeBrasilia = new Intl.DateTimeFormat('en-CA', {
         timeZone: 'America/Sao_Paulo',
         year: 'numeric',
@@ -988,7 +1170,11 @@ export function createApiApp(options?: {
         day: '2-digit',
       }).format(new Date());
 
-      if (usuario.perfil !== 'ADMINISTRADOR' && data.data_operacao !== hojeBrasilia) {
+      if (
+        usuario.perfil !== 'ADMINISTRADOR' &&
+        !pers.permitir_funcionario_data_passada &&
+        data.data_operacao !== hojeBrasilia
+      ) {
         const [y, m, d] = hojeBrasilia.split('-');
         throw new Error(
           `FORBIDDEN: Apenas administradores podem abrir turnos de dias anteriores ou futuros. Use a data de hoje (${d}/${m}/${y}).`
@@ -1097,15 +1283,34 @@ export function createApiApp(options?: {
       const { usuario, terminal } = req.auth!;
       const sb = getSupabaseAdmin();
 
+      const pers = await loadPersonalizacoes(sb);
+      if (!userHasPerm(usuario.perfil, pers, 'fechar_turno')) {
+        throw new Error('FORBIDDEN: Seu tipo de conta não tem permissão para encerrar turnos.');
+      }
+
       const resumo = await calcularResumoTurno(turnoId);
       if (!resumo) throw new Error('NOT_FOUND: Turno não encontrado.');
       if (resumo.turnoStatus === 'ENCERRADO') {
         throw new Error('CONFLICT: Este turno já foi encerrado anteriormente.');
       }
 
+      if (pers.exigir_checklist_para_fechar && usuario.perfil !== 'ADMINISTRADOR') {
+        const [{ data: itensAtivos }, { data: regsTurno }] = await Promise.all([
+          sb.from('itens_checklist').select('id').eq('ativo', true),
+          sb.from('registros_checklist').select('item_id').eq('turno_id', turnoId),
+        ]);
+        const conferidos = new Set((regsTurno || []).map((r) => Number(r.item_id)));
+        const faltam = (itensAtivos || []).filter((i) => !conferidos.has(Number(i.id))).length;
+        if (faltam > 0) {
+          throw new Error(
+            `BAD_REQUEST: Confira os ${faltam} item(ns) pendente(s) do checklist antes de encerrar o turno.`
+          );
+        }
+      }
+
       const diferenca = data.valor_entregue - resumo.saldo_esperado;
       const just = (data.justificativa || '').trim();
-      if (diferenca !== 0 && !just) {
+      if (diferenca !== 0 && pers.exigir_observacao_diferenca_caixa && !just) {
         throw new Error('BAD_REQUEST: Há divergência de caixa. Informe a justificativa obrigatória.');
       }
 
@@ -1388,6 +1593,11 @@ export function createApiApp(options?: {
       const { usuario, terminal } = req.auth!;
       const sb = getSupabaseAdmin();
 
+      const pers = await loadPersonalizacoes(sb);
+      if (!userHasPerm(usuario.perfil, pers, 'preencher_checklist')) {
+        throw new Error('FORBIDDEN: Seu tipo de conta não tem permissão para alterar o checklist.');
+      }
+
       const { data: turno } = await sb
         .from('turnos')
         .select('id, status')
@@ -1459,6 +1669,17 @@ export function createApiApp(options?: {
       const data = schema.parse(req.body);
       const { usuario, terminal } = req.auth!;
       const sb = getSupabaseAdmin();
+
+      const pers = await loadPersonalizacoes(sb);
+      const requiredPerm: PermissaoKey =
+        data.tipo === 'RETIRADA'
+          ? 'lancar_retirada'
+          : data.tipo === 'AJUSTE'
+            ? 'lancar_ajuste'
+            : 'lancar_caixa';
+      if (!userHasPerm(usuario.perfil, pers, requiredPerm)) {
+        throw new Error('FORBIDDEN: Seu tipo de conta não tem permissão para este tipo de lançamento no caixa.');
+      }
 
       if (data.tipo !== 'AJUSTE' && data.valor <= 0) {
         throw new Error('BAD_REQUEST: O valor deve ser positivo.');
@@ -1563,6 +1784,11 @@ export function createApiApp(options?: {
       const { usuario, terminal } = req.auth!;
       const sb = getSupabaseAdmin();
 
+      const pers = await loadPersonalizacoes(sb);
+      if (!userHasPerm(usuario.perfil, pers, 'registrar_ocorrencia')) {
+        throw new Error('FORBIDDEN: Seu tipo de conta não tem permissão para registrar ocorrências.');
+      }
+
       const { data: oc, error } = await sb
         .from('ocorrencias')
         .insert({
@@ -1613,6 +1839,11 @@ export function createApiApp(options?: {
       const data = schema.parse(req.body);
       const { usuario, terminal } = req.auth!;
       const sb = getSupabaseAdmin();
+
+      const pers = await loadPersonalizacoes(sb);
+      if (data.situacao === 'RESOLVIDA' && !userHasPerm(usuario.perfil, pers, 'resolver_ocorrencia')) {
+        throw new Error('FORBIDDEN: Seu tipo de conta não tem permissão para marcar ocorrências como resolvidas.');
+      }
 
       const updateFields: Record<string, unknown> = { versao: data.versao + 1 };
       if (data.situacao) updateFields.situacao = data.situacao;
@@ -1758,6 +1989,11 @@ export function createApiApp(options?: {
       const { usuario, terminal } = req.auth!;
       const sb = getSupabaseAdmin();
 
+      const pers = await loadPersonalizacoes(sb);
+      if (!userHasPerm(usuario.perfil, pers, 'registrar_achados')) {
+        throw new Error('FORBIDDEN: Seu tipo de conta não tem permissão para cadastrar objetos perdidos.');
+      }
+
       let fotoCaminho: string | null = null;
       if (data.foto) {
         const cleaned = data.foto.base64.includes(',')
@@ -1831,6 +2067,11 @@ export function createApiApp(options?: {
       const { usuario, terminal } = req.auth!;
       const sb = getSupabaseAdmin();
 
+      const pers = await loadPersonalizacoes(sb);
+      if (!userHasPerm(usuario.perfil, pers, 'devolver_achados')) {
+        throw new Error('FORBIDDEN: Seu tipo de conta não tem permissão para marcar objetos como devolvidos.');
+      }
+
       const list = await loadAchadosList(sb);
       const idx = list.findIndex((it) => it.id === id);
       if (idx === -1) throw new Error('NOT_FOUND: Objeto não encontrado.');
@@ -1856,6 +2097,108 @@ export function createApiApp(options?: {
       });
 
       await broadcastSync('achados:devolvido', { id });
+      res.json(updated);
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  app.patch('/api/achados-perdidos/:id', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const id = Number(req.params.id);
+      if (!Number.isInteger(id) || id <= 0) {
+        throw new Error('BAD_REQUEST: ID inválido.');
+      }
+      const schema = z.object({
+        titulo: z.string().trim().min(2, 'Informe o nome ou título do objeto.').max(120).optional(),
+        descricao: z.string().trim().max(1500).optional(),
+        local_encontrado: z.string().trim().max(150).optional(),
+        provavel_dono: z.string().trim().max(150).optional(),
+        data_perdido: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Data inválida.').optional(),
+        turno_id: z.number().int().positive().nullable().optional(),
+        remover_foto: z.boolean().optional(),
+        foto: z
+          .object({
+            mime: z.enum(['image/png', 'image/jpeg', 'image/webp']),
+            base64: z.string().min(10),
+          })
+          .nullable()
+          .optional(),
+      });
+      const data = schema.parse(req.body || {});
+      const { usuario, terminal } = req.auth!;
+      const sb = getSupabaseAdmin();
+
+      const pers = await loadPersonalizacoes(sb);
+      if (!userHasPerm(usuario.perfil, pers, 'editar_achados')) {
+        throw new Error('FORBIDDEN: Seu tipo de conta não tem permissão para editar objetos perdidos.');
+      }
+
+      const list = await loadAchadosList(sb);
+      const idx = list.findIndex((it) => it.id === id);
+      if (idx === -1) throw new Error('NOT_FOUND: Objeto não encontrado.');
+      const anterior = list[idx];
+
+      let nextFoto = anterior.foto_caminho;
+      if (data.foto) {
+        const cleaned = data.foto.base64.includes(',')
+          ? data.foto.base64.split(',').pop() || ''
+          : data.foto.base64;
+        const buffer = Buffer.from(cleaned, 'base64');
+        if (buffer.length > MAX_UPLOAD_BYTES) {
+          throw new Error('BAD_REQUEST: A foto deve ter no máximo 5 MB.');
+        }
+        const ext =
+          data.foto.mime === 'image/png'
+            ? '.png'
+            : data.foto.mime === 'image/webp'
+              ? '.webp'
+              : '.jpg';
+        const storedName = `achado_${Date.now()}_${crypto.randomBytes(5).toString('hex')}${ext}`;
+        const { error: upErr } = await sb.storage
+          .from(STORAGE_BUCKET)
+          .upload(storedName, buffer, { contentType: data.foto.mime, upsert: false });
+        if (upErr) throw new Error(`Erro ao enviar foto: ${upErr.message}`);
+        if (anterior.foto_caminho) {
+          await sb.storage
+            .from(STORAGE_BUCKET)
+            .remove([anterior.foto_caminho])
+            .catch(() => undefined);
+        }
+        nextFoto = storedName;
+      } else if (data.remover_foto && anterior.foto_caminho) {
+        await sb.storage
+          .from(STORAGE_BUCKET)
+          .remove([anterior.foto_caminho])
+          .catch(() => undefined);
+        nextFoto = null;
+      }
+
+      const updated: ItemAchadoPerdidoRecord = {
+        ...anterior,
+        titulo: data.titulo ?? anterior.titulo,
+        descricao: data.descricao ?? anterior.descricao,
+        local_encontrado: data.local_encontrado ?? anterior.local_encontrado,
+        provavel_dono: data.provavel_dono ?? anterior.provavel_dono,
+        data_perdido: data.data_perdido ?? anterior.data_perdido,
+        turno_id: data.turno_id !== undefined ? data.turno_id : anterior.turno_id,
+        foto_caminho: nextFoto,
+      };
+      const next = [...list];
+      next[idx] = updated;
+      await saveAchadosList(sb, next);
+
+      await appendAudit({
+        tabela: 'configuracoes_sistema',
+        operacao: 'EDITAR_ACHADO_PERDIDO',
+        anterior: { id: anterior.id, titulo: anterior.titulo },
+        novo: { id: updated.id, titulo: updated.titulo },
+        usuario_id: usuario.id,
+        usuario_login: usuario.login,
+        terminal,
+      });
+
+      await broadcastSync('achados:editado', { id });
       res.json(updated);
     } catch (err) {
       handleError(res, err);
@@ -1915,6 +2258,11 @@ export function createApiApp(options?: {
       const data = schema.parse(req.body);
       const { usuario, terminal } = req.auth!;
       const sb = getSupabaseAdmin();
+
+      const pers = await loadPersonalizacoes(sb);
+      if (!userHasPerm(usuario.perfil, pers, 'confirmar_passagem')) {
+        throw new Error('FORBIDDEN: Seu tipo de conta não tem permissão para confirmar passagens.');
+      }
 
       if (data.status === 'RECEBIDA_COM_RESSALVAS' && !(data.ressalvas || '').trim()) {
         throw new Error('BAD_REQUEST: Descreva as ressalvas ao confirmar.');
@@ -2049,6 +2397,14 @@ export function createApiApp(options?: {
       const data = schema.parse(req.body);
       const { usuario, terminal } = req.auth!;
       const sb = getSupabaseAdmin();
+
+      const pers = await loadPersonalizacoes(sb);
+      if (
+        !pers.permitir_comentarios_passagem ||
+        !userHasPerm(usuario.perfil, pers, 'comentar_passagem')
+      ) {
+        throw new Error('FORBIDDEN: Comentários e contestações nas passagens não estão permitidos para sua conta.');
+      }
 
       const { data: pass } = await sb
         .from('passagens_servico')
@@ -2918,6 +3274,64 @@ export function createApiApp(options?: {
 
   app.patch('/api/admin/personalizacoes', requireAuth, requireRole('ADMINISTRADOR'), async (req: AuthRequest, res) => {
     try {
+      const permKeysShape = z.object({
+        abrir_turno: z.boolean(),
+        fechar_turno: z.boolean(),
+        lancar_caixa: z.boolean(),
+        lancar_retirada: z.boolean(),
+        lancar_ajuste: z.boolean(),
+        preencher_checklist: z.boolean(),
+        registrar_ocorrencia: z.boolean(),
+        resolver_ocorrencia: z.boolean(),
+        confirmar_passagem: z.boolean(),
+        comentar_passagem: z.boolean(),
+        registrar_achados: z.boolean(),
+        editar_achados: z.boolean(),
+        devolver_achados: z.boolean(),
+        ver_historico: z.boolean(),
+        ver_relatorios: z.boolean(),
+        ver_auditoria: z.boolean(),
+        exportar_csv: z.boolean(),
+      });
+
+      const paginaSchema = z.object({
+        id: z.string().min(3).max(60),
+        titulo: z.string().trim().min(2).max(50),
+        descricao: z.string().trim().max(240).optional().default(''),
+        tipo: z.enum(['ANOTACOES', 'LISTA_TAREFAS', 'LINK']),
+        visivel_para: z.array(z.enum(['ADMINISTRADOR', 'GERENCIA', 'FUNCIONARIO'])).min(1),
+        conteudo: z.string().max(8000).optional().default(''),
+        url_externa: z
+          .string()
+          .trim()
+          .max(500)
+          .optional()
+          .default('')
+          .refine((val) => {
+            if (!val) return true;
+            try {
+              const u = new URL(val);
+              return u.protocol === 'https:' || u.protocol === 'http:';
+            } catch {
+              return false;
+            }
+          }, 'Informe um link válido começando com https:// ou http://'),
+        itens: z
+          .array(
+            z.object({
+              id: z.string().min(1).max(60),
+              texto: z.string().trim().min(1).max(200),
+              feito: z.boolean(),
+              atualizado_por: z.number().int().positive().nullable().optional(),
+              atualizado_em: z.string().nullable().optional(),
+            })
+          )
+          .max(100)
+          .optional()
+          .default([]),
+        criado_em: z.string(),
+      });
+
       const schema = z.object({
         valor_inicial_padrao: z.number().int().min(0).max(100_000_000).optional(),
         mensagem_boas_vindas: z.string().trim().max(400).optional(),
@@ -2928,11 +3342,62 @@ export function createApiApp(options?: {
         alertar_abertura_diferenca: z.boolean().optional(),
         alertar_checklist_recorrente: z.boolean().optional(),
         valor_minimo_alerta_caixa: z.number().int().min(0).max(100_000_000).optional(),
+        tema_destaque: z.enum(['roxo349', 'indigo', 'grafite', 'petroleo']).optional(),
+        compactar_layout: z.boolean().optional(),
+        exigir_observacao_diferenca_caixa: z.boolean().optional(),
+        exigir_checklist_para_fechar: z.boolean().optional(),
+        permitir_multiplos_participantes: z.boolean().optional(),
+        permitir_funcionario_data_passada: z.boolean().optional(),
+        categorias_ocorrencia_custom: z.array(z.string().trim().min(2).max(50)).max(25).optional(),
+        modulos_ativos: z
+          .object({
+            checklist: z.boolean(),
+            financeiro: z.boolean(),
+            ocorrencias: z.boolean(),
+            passagem: z.boolean(),
+            achados: z.boolean(),
+            historico: z.boolean(),
+            relatorios: z.boolean(),
+          })
+          .optional(),
+        nomes_abas: z
+          .object({
+            dashboard: z.string().trim().max(40).optional(),
+            turno: z.string().trim().max(40).optional(),
+            checklist: z.string().trim().max(40).optional(),
+            financeiro: z.string().trim().max(40).optional(),
+            ocorrencias: z.string().trim().max(40).optional(),
+            passagem: z.string().trim().max(40).optional(),
+            achados: z.string().trim().max(40).optional(),
+            historico: z.string().trim().max(40).optional(),
+            relatorios: z.string().trim().max(40).optional(),
+          })
+          .optional(),
+        permissoes: z
+          .object({
+            FUNCIONARIO: permKeysShape,
+            GERENCIA: permKeysShape,
+          })
+          .optional(),
+        paginas_customizadas: z.array(paginaSchema).max(15).optional(),
       });
       const patch = schema.parse(req.body || {});
       const sb = getSupabaseAdmin();
       const atual = await loadPersonalizacoes(sb);
-      const next: PersonalizacoesAdminRecord = { ...atual, ...patch };
+      const next: PersonalizacoesAdminRecord = {
+        ...atual,
+        ...patch,
+        modulos_ativos: patch.modulos_ativos
+          ? { ...atual.modulos_ativos, ...patch.modulos_ativos }
+          : atual.modulos_ativos,
+        nomes_abas: patch.nomes_abas ?? atual.nomes_abas,
+        permissoes: patch.permissoes ?? atual.permissoes,
+        paginas_customizadas: patch.paginas_customizadas ?? atual.paginas_customizadas,
+        habilitar_achados_perdidos:
+          patch.modulos_ativos !== undefined
+            ? patch.modulos_ativos.achados
+            : (patch.habilitar_achados_perdidos ?? atual.habilitar_achados_perdidos),
+      };
       const { error } = await sb
         .from('configuracoes_sistema')
         .upsert({ chave: 'personalizacoes_admin', valor: JSON.stringify(next) });
@@ -2941,8 +3406,11 @@ export function createApiApp(options?: {
       await appendAudit({
         tabela: 'configuracoes_sistema',
         operacao: 'ATUALIZAR_PERSONALIZACOES',
-        anterior: atual as unknown as Record<string, unknown>,
-        novo: next as unknown as Record<string, unknown>,
+        anterior: { tema_destaque: atual.tema_destaque },
+        novo: {
+          tema_destaque: next.tema_destaque,
+          paginas_customizadas: next.paginas_customizadas.length,
+        },
         usuario_id: req.auth!.usuario.id,
         usuario_login: req.auth!.usuario.login,
         terminal: req.auth!.terminal,
@@ -2950,6 +3418,132 @@ export function createApiApp(options?: {
 
       await broadcastSync('admin:personalizacoes');
       res.json({ ok: true, personalizacoes: next });
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  // Collaborative endpoints for Admin-created custom pages
+  app.patch('/api/paginas-custom/:id/conteudo', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const pageId = String(req.params.id || '');
+      const schema = z.object({ conteudo: z.string().max(8000) });
+      const { conteudo } = schema.parse(req.body || {});
+      const { usuario } = req.auth!;
+      const sb = getSupabaseAdmin();
+      const pers = await loadPersonalizacoes(sb);
+      const idx = pers.paginas_customizadas.findIndex((p) => p.id === pageId);
+      if (idx === -1) throw new Error('NOT_FOUND: Página não encontrada.');
+      const page = pers.paginas_customizadas[idx];
+      if (usuario.perfil !== 'ADMINISTRADOR' && !page.visivel_para.includes(usuario.perfil)) {
+        throw new Error('FORBIDDEN: Você não tem acesso a esta página.');
+      }
+      const nextPages = [...pers.paginas_customizadas];
+      nextPages[idx] = { ...page, conteudo };
+      const nextPers = { ...pers, paginas_customizadas: nextPages };
+      const { error } = await sb
+        .from('configuracoes_sistema')
+        .upsert({ chave: 'personalizacoes_admin', valor: JSON.stringify(nextPers) });
+      if (error) throw mapPgError(error, 'Erro ao salvar anotações');
+      await broadcastSync('pagina-custom:atualizada', { id: pageId });
+      res.json({ ok: true, pagina: nextPages[idx] });
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  app.post('/api/paginas-custom/:id/itens', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const pageId = String(req.params.id || '');
+      const schema = z.object({ texto: z.string().trim().min(1).max(200) });
+      const { texto } = schema.parse(req.body || {});
+      const { usuario } = req.auth!;
+      const sb = getSupabaseAdmin();
+      const pers = await loadPersonalizacoes(sb);
+      const idx = pers.paginas_customizadas.findIndex((p) => p.id === pageId);
+      if (idx === -1) throw new Error('NOT_FOUND: Página não encontrada.');
+      const page = pers.paginas_customizadas[idx];
+      if (usuario.perfil !== 'ADMINISTRADOR' && !page.visivel_para.includes(usuario.perfil)) {
+        throw new Error('FORBIDDEN: Você não tem acesso a esta página.');
+      }
+      const newItem: ItemPaginaCustomizadaRecord = {
+        id: `it_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
+        texto,
+        feito: false,
+        atualizado_por: usuario.id,
+        atualizado_em: new Date().toISOString(),
+      };
+      const nextPages = [...pers.paginas_customizadas];
+      nextPages[idx] = { ...page, itens: [...(page.itens || []), newItem] };
+      const nextPers = { ...pers, paginas_customizadas: nextPages };
+      const { error } = await sb
+        .from('configuracoes_sistema')
+        .upsert({ chave: 'personalizacoes_admin', valor: JSON.stringify(nextPers) });
+      if (error) throw mapPgError(error, 'Erro ao adicionar item');
+      await broadcastSync('pagina-custom:atualizada', { id: pageId });
+      res.status(201).json({ ok: true, item: newItem, pagina: nextPages[idx] });
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  app.patch('/api/paginas-custom/:id/itens/:itemId', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const pageId = String(req.params.id || '');
+      const itemId = String(req.params.itemId || '');
+      const schema = z.object({ feito: z.boolean() });
+      const { feito } = schema.parse(req.body || {});
+      const { usuario } = req.auth!;
+      const sb = getSupabaseAdmin();
+      const pers = await loadPersonalizacoes(sb);
+      const idx = pers.paginas_customizadas.findIndex((p) => p.id === pageId);
+      if (idx === -1) throw new Error('NOT_FOUND: Página não encontrada.');
+      const page = pers.paginas_customizadas[idx];
+      if (usuario.perfil !== 'ADMINISTRADOR' && !page.visivel_para.includes(usuario.perfil)) {
+        throw new Error('FORBIDDEN: Você não tem acesso a esta página.');
+      }
+      const nextItens = (page.itens || []).map((it) =>
+        it.id === itemId
+          ? { ...it, feito, atualizado_por: usuario.id, atualizado_em: new Date().toISOString() }
+          : it
+      );
+      const nextPages = [...pers.paginas_customizadas];
+      nextPages[idx] = { ...page, itens: nextItens };
+      const nextPers = { ...pers, paginas_customizadas: nextPages };
+      const { error } = await sb
+        .from('configuracoes_sistema')
+        .upsert({ chave: 'personalizacoes_admin', valor: JSON.stringify(nextPers) });
+      if (error) throw mapPgError(error, 'Erro ao atualizar item');
+      await broadcastSync('pagina-custom:atualizada', { id: pageId });
+      res.json({ ok: true, pagina: nextPages[idx] });
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  app.delete('/api/paginas-custom/:id/itens/:itemId', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const pageId = String(req.params.id || '');
+      const itemId = String(req.params.itemId || '');
+      const { usuario } = req.auth!;
+      const sb = getSupabaseAdmin();
+      const pers = await loadPersonalizacoes(sb);
+      const idx = pers.paginas_customizadas.findIndex((p) => p.id === pageId);
+      if (idx === -1) throw new Error('NOT_FOUND: Página não encontrada.');
+      const page = pers.paginas_customizadas[idx];
+      if (usuario.perfil !== 'ADMINISTRADOR' && !page.visivel_para.includes(usuario.perfil)) {
+        throw new Error('FORBIDDEN: Você não tem acesso a esta página.');
+      }
+      const nextItens = (page.itens || []).filter((it) => it.id !== itemId);
+      const nextPages = [...pers.paginas_customizadas];
+      nextPages[idx] = { ...page, itens: nextItens };
+      const nextPers = { ...pers, paginas_customizadas: nextPages };
+      const { error } = await sb
+        .from('configuracoes_sistema')
+        .upsert({ chave: 'personalizacoes_admin', valor: JSON.stringify(nextPers) });
+      if (error) throw mapPgError(error, 'Erro ao remover item');
+      await broadcastSync('pagina-custom:atualizada', { id: pageId });
+      res.json({ ok: true, pagina: nextPages[idx] });
     } catch (err) {
       handleError(res, err);
     }

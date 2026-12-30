@@ -49,9 +49,15 @@ export function DashboardView({
   onNavigate,
   onOpenFocus,
 }: DashboardViewProps) {
+  const userMap = useMemo(() => {
+    const map = new Map<number, string>();
+    for (const u of state.usuarios) map.set(u.id, u.funcionario_nome);
+    return map;
+  }, [state.usuarios]);
+
   const userName = (id: number | null | undefined) => {
     if (!id) return '—';
-    return state.usuarios.find((u) => u.id === id)?.funcionario_nome || `#${id}`;
+    return userMap.get(id) || `#${id}`;
   };
   const cfgName = (id: number) => {
     const c = state.configuracoes_turnos.find((x) => x.id === id);
@@ -177,15 +183,15 @@ export function DashboardView({
     meusTurnosSemConfirmar.length > 0;
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 view-enter">
       {state.personalizacoes?.mensagem_boas_vindas && (
-        <div className="bg-[#EFEAFA] dark:bg-[#241A47] border border-[#CFC7EB] dark:border-[#413075] rounded-xl px-4 py-3 text-xs text-[#2A1C54] dark:text-[#E4FE43] font-medium">
+        <div className="bg-[#EFEAFA] dark:bg-[#241A47] border border-[#CFC7EB] dark:border-[#413075] rounded-2xl px-4 py-3 text-xs text-[#2A1C54] dark:text-[#E4FE43] font-medium">
           {state.personalizacoes.mensagem_boas_vindas}
         </div>
       )}
       {temPrioridades && (
-        <section className="bg-amber-50 dark:bg-amber-950/35 border-2 border-amber-400 dark:border-amber-700 rounded-xl p-5 space-y-3">
-          <div className="flex items-center gap-2 text-sm font-bold text-amber-950 dark:text-amber-200">
+        <section className="bg-amber-50/90 dark:bg-amber-950/30 border border-amber-300 dark:border-amber-800/80 rounded-2xl p-5 space-y-3">
+          <div className="flex items-center gap-2 text-sm font-semibold text-amber-950 dark:text-amber-200">
             <AlertTriangle className="w-4 h-4 shrink-0 text-amber-600 dark:text-amber-400" />
             <span>Prioridades que precisam da sua atenção agora</span>
           </div>
@@ -211,7 +217,7 @@ export function DashboardView({
                       ? onOpenFocus({ route: 'passagem', tipo: 'passagem', id: p.turno_id })
                       : onNavigate('passagem')
                   }
-                  className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#362569] hover:bg-[#2A1C54] dark:bg-[#E4FE43] dark:hover:bg-[#d5f132] text-white dark:text-[#1D123D] font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+                  className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl btn-brand font-semibold whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <span>Analisar e confirmar</span>
                   <ArrowRight className="w-3.5 h-3.5" />
@@ -324,7 +330,7 @@ export function DashboardView({
           <button
             type="button"
             onClick={() => onNavigate('passagem')}
-            className="px-3 py-1.5 rounded-lg bg-[#362569] hover:bg-[#2A1C54] dark:bg-[#E4FE43] dark:hover:bg-[#d5f132] text-white dark:text-[#1D123D] font-semibold cursor-pointer"
+            className="px-3.5 py-1.5 rounded-xl btn-brand font-semibold cursor-pointer whitespace-nowrap"
           >
             Passagens
           </button>
@@ -455,7 +461,13 @@ export function DashboardView({
                       fontSize: '12px',
                     }}
                   />
-                  <Bar dataKey="quantidade" name="Ocorrências" fill="#5B3DB8" radius={[4, 4, 0, 0]} />
+                  <Bar
+                    dataKey="quantidade"
+                    name="Ocorrências"
+                    fill="#5B3DB8"
+                    radius={[6, 6, 0, 0]}
+                    isAnimationActive={false}
+                  />
                 </BarChart>
               </ResponsiveContainer>
             </div>
@@ -492,7 +504,12 @@ export function DashboardView({
                       fontSize: '12px',
                     }}
                   />
-                  <Bar dataKey="diferenca" fill="#362569" radius={[4, 4, 0, 0]} />
+                  <Bar
+                    dataKey="diferenca"
+                    fill="#362569"
+                    radius={[6, 6, 0, 0]}
+                    isAnimationActive={false}
+                  />
                 </BarChart>
               </ResponsiveContainer>
             </div>

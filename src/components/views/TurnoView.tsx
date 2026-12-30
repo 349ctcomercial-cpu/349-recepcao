@@ -263,13 +263,15 @@ export function TurnoView({
       const criado = await apiRequest<Turno>('/api/turnos/abrir', {
         method: 'POST',
         body: {
-          data_operacao: isAdmin ? dataOp : hojeStr,
+          data_operacao:
+            isAdmin || state.personalizacoes?.permitir_funcionario_data_passada ? dataOp : hojeStr,
           configuracao_id: configId,
           valor_inicial: efetivoCentavos,
           entregue_por: firstRecUser ? firstRecUser.funcionario_id : null,
           recebido_de_ids: recebidoDeIds,
           observacoes: obsFinalAbrir,
-          participantes_ids: participantesIds,
+          participantes_ids:
+            state.personalizacoes?.permitir_multiplos_participantes === false ? [] : participantesIds,
         },
       });
       setObsIniciais('');
@@ -592,14 +594,18 @@ export function TurnoView({
                 <input
                   type="date"
                   required
-                  disabled={!isAdmin}
-                  value={isAdmin ? dataOp : hojeStr}
+                  disabled={!isAdmin && !state.personalizacoes?.permitir_funcionario_data_passada}
+                  value={
+                    isAdmin || state.personalizacoes?.permitir_funcionario_data_passada
+                      ? dataOp
+                      : hojeStr
+                  }
                   onChange={(e) => setDataOp(e.target.value)}
                   className="w-full px-3 py-2 text-sm rounded-lg border border-[#DFDCEB] dark:border-[#372866] bg-white dark:bg-[#140E2A] disabled:bg-slate-100 dark:disabled:bg-[#1D1538] disabled:text-slate-600 dark:disabled:text-slate-300 disabled:cursor-not-allowed focus:outline-none focus:ring-2 focus:ring-[#4E3596]/30"
                 />
                 <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
-                  {isAdmin
-                    ? 'Admin: pode abrir turnos em qualquer data.'
+                  {isAdmin || state.personalizacoes?.permitir_funcionario_data_passada
+                    ? 'Você pode abrir turnos em qualquer data.'
                     : 'Somente a data de hoje é permitida.'}
                 </p>
               </div>
@@ -742,7 +748,8 @@ export function TurnoView({
               )}
             </div>
 
-            {colegasAtivos.length > 0 && (
+            {colegasAtivos.length > 0 &&
+              state.personalizacoes?.permitir_multiplos_participantes !== false && (
               <div className="p-3.5 rounded-lg bg-[#F7F5FC] dark:bg-[#140E2A] border border-[#E4E1F0] dark:border-[#2F2357] space-y-2">
                 <div className="flex items-center gap-1.5 text-xs font-semibold text-[#362569] dark:text-[#E4FE43]">
                   <Users className="w-3.5 h-3.5" />

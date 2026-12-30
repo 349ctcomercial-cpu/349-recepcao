@@ -20,6 +20,7 @@ import {
   labelStatusItem,
   labelStatusPassagem,
 } from '../../lib/format';
+import { hasPerm } from '../../lib/permissions';
 import type {
   AppStatePayload,
   FocusTarget,
@@ -942,7 +943,8 @@ export function PassagemView({
                     </div>
                   )}
 
-                  {(state.personalizacoes?.permitir_comentarios_passagem !== false) && (
+                  {state.personalizacoes?.permitir_comentarios_passagem !== false &&
+                    hasPerm(usuario, state.personalizacoes, 'comentar_passagem') && (
                   <div className="space-y-2 bg-[#F7F5FC] dark:bg-[#140E2A] p-3 rounded-lg border border-[#E4E1F0] dark:border-[#2F2357]">
                     <div className="flex flex-wrap items-center gap-2 text-xs">
                       <button

@@ -243,6 +243,56 @@ export interface ItemAchadoPerdido {
   entregue_para: string | null;
 }
 
+export type PermissaoKey =
+  | 'abrir_turno'
+  | 'fechar_turno'
+  | 'lancar_caixa'
+  | 'lancar_retirada'
+  | 'lancar_ajuste'
+  | 'preencher_checklist'
+  | 'registrar_ocorrencia'
+  | 'resolver_ocorrencia'
+  | 'confirmar_passagem'
+  | 'comentar_passagem'
+  | 'registrar_achados'
+  | 'editar_achados'
+  | 'devolver_achados'
+  | 'ver_historico'
+  | 'ver_relatorios'
+  | 'ver_auditoria'
+  | 'exportar_csv';
+
+export type ModuloOpcionalKey =
+  | 'checklist'
+  | 'financeiro'
+  | 'ocorrencias'
+  | 'passagem'
+  | 'achados'
+  | 'historico'
+  | 'relatorios';
+
+export type TemaDestaque = 'roxo349' | 'indigo' | 'grafite' | 'petroleo';
+
+export interface ItemPaginaCustomizada {
+  id: string;
+  texto: string;
+  feito: boolean;
+  atualizado_por?: number | null;
+  atualizado_em?: string | null;
+}
+
+export interface PaginaCustomizada {
+  id: string;
+  titulo: string;
+  descricao: string;
+  tipo: 'ANOTACOES' | 'LISTA_TAREFAS' | 'LINK';
+  visivel_para: Perfil[];
+  conteudo: string;
+  url_externa: string;
+  itens: ItemPaginaCustomizada[];
+  criado_em: string;
+}
+
 export interface PersonalizacoesAdmin {
   valor_inicial_padrao: number; // centavos
   mensagem_boas_vindas: string;
@@ -253,6 +303,20 @@ export interface PersonalizacoesAdmin {
   alertar_abertura_diferenca: boolean;
   alertar_checklist_recorrente: boolean;
   valor_minimo_alerta_caixa: number; // centavos
+  tema_destaque: TemaDestaque;
+  compactar_layout: boolean;
+  exigir_observacao_diferenca_caixa: boolean;
+  exigir_checklist_para_fechar: boolean;
+  permitir_multiplos_participantes: boolean;
+  permitir_funcionario_data_passada: boolean;
+  categorias_ocorrencia_custom: string[];
+  modulos_ativos: Record<ModuloOpcionalKey, boolean>;
+  nomes_abas: Partial<Record<ModuloOpcionalKey | 'dashboard' | 'turno', string>>;
+  permissoes: {
+    FUNCIONARIO: Record<PermissaoKey, boolean>;
+    GERENCIA: Record<PermissaoKey, boolean>;
+  };
+  paginas_customizadas: PaginaCustomizada[];
 }
 
 export interface AppStatePayload {
@@ -291,4 +355,5 @@ export type ViewRoute =
   | 'relatorios'
   | 'admin'
   | 'auditoria'
-  | 'perfil';
+  | 'perfil'
+  | `custom:${string}`;
