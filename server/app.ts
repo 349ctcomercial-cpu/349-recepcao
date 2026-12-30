@@ -618,29 +618,37 @@ export function createApiApp(options?: {
         return {};
       };
 
+      const mappedUsuarios = usuariosRows.map((u) => {
+        const meta = u.auth_id ? authMetaById.get(u.auth_id) : undefined;
+        const excluido = Boolean(
+          u.excluido_em ||
+            (!u.ativo && !u.auth_id) ||
+            String(u.login).startsWith('excluido_')
+        );
+        return {
+          id: u.id,
+          funcionario_id: u.funcionario_id,
+          funcionario_nome: funcMap.get(u.funcionario_id) || u.login,
+          login: u.login,
+          email: excluido ? undefined : meta?.email,
+          perfil: u.perfil,
+          ativo: u.ativo,
+          primeiro_acesso: excluido ? false : Boolean(u.primeiro_acesso || meta?.deveTrocarSenha),
+          excluido,
+        };
+      });
+      const activeFuncIds = new Set(
+        mappedUsuarios.filter((u) => u.ativo && !u.excluido).map((u) => u.funcionario_id)
+      );
+
       res.json({
         estabelecimento:
           configSistema.estabelecimento || 'Livro Digital de Passagem de Serviço',
-        funcionarios: funcRes.data || [],
-        usuarios: usuariosRows.map((u) => {
-          const meta = u.auth_id ? authMetaById.get(u.auth_id) : undefined;
-          const excluido = Boolean(
-            u.excluido_em ||
-              (!u.ativo && !u.auth_id) ||
-              String(u.login).startsWith('excluido_')
-          );
-          return {
-            id: u.id,
-            funcionario_id: u.funcionario_id,
-            funcionario_nome: funcMap.get(u.funcionario_id) || u.login,
-            login: u.login,
-            email: excluido ? undefined : meta?.email,
-            perfil: u.perfil,
-            ativo: u.ativo,
-            primeiro_acesso: excluido ? false : Boolean(u.primeiro_acesso || meta?.deveTrocarSenha),
-            excluido,
-          };
-        }),
+        funcionarios: (funcRes.data || []).map((f) => ({
+          ...f,
+          ativo: Boolean(f.ativo && activeFuncIds.has(f.id)),
+        })),
+        usuarios: mappedUsuarios,
         configuracoes_turnos: (cfgTurnosRes.data || []).map((c) => ({
           ...c,
           entrada: String(c.entrada).slice(0, 5),
@@ -1795,6 +1803,14 @@ export function createApiApp(options?: {
         .single();
       if (error) throw mapPgError(error, 'Erro ao atualizar usuário');
 
+      if (data.ativo !== undefined && updated?.funcionario_id) {
+        await sb
+          .from('funcionarios')
+          .update({ ativo: data.ativo })
+          .eq('id', updated.funcionario_id)
+          .then(undefined, () => undefined);
+      }
+
       await broadcastSync('admin:usuarios');
       res.json(updated);
     } catch (err) {
@@ -1906,6 +1922,12 @@ export function createApiApp(options?: {
           console.error('[Delete User] Falha ao remover auth.users:', delAuthErr.message);
         }
       }
+
+      await sb
+        .from('funcionarios')
+        .update({ ativo: false })
+        .eq('id', usr.funcionario_id)
+        .then(undefined, () => undefined);
 
       await appendAudit({
         tabela: 'usuarios',

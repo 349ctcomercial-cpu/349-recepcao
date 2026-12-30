@@ -244,6 +244,13 @@ export function OcorrenciasView({
     return state.funcionarios.find((f) => f.id === id)?.nome || `#${id}`;
   };
 
+  const funcionariosAtivos = useMemo(() => {
+    const activeFuncIds = new Set(
+      state.usuarios.filter((u) => u.ativo && !u.excluido).map((u) => u.funcionario_id)
+    );
+    return state.funcionarios.filter((f) => f.ativo && activeFuncIds.has(f.id));
+  }, [state.funcionarios, state.usuarios]);
+
   return (
     <div className="space-y-6">
       {!turnoAtivo && (
@@ -389,13 +396,11 @@ export function OcorrenciasView({
                   className="w-full px-3 py-2 text-sm rounded-lg border border-[#DFDCEB] dark:border-[#372866] bg-white dark:bg-[#140E2A]"
                 >
                   <option value="">A definir</option>
-                  {state.funcionarios
-                    .filter((f) => f.ativo)
-                    .map((f) => (
-                      <option key={f.id} value={f.id}>
-                        {f.nome}
-                      </option>
-                    ))}
+                  {funcionariosAtivos.map((f) => (
+                    <option key={f.id} value={f.id}>
+                      {f.nome}
+                    </option>
+                  ))}
                 </select>
               </div>
 
@@ -623,13 +628,11 @@ export function OcorrenciasView({
                             className="w-full px-3 py-2 text-xs rounded-lg border border-[#DFDCEB] dark:border-[#372866] bg-white dark:bg-[#1B1336]"
                           >
                             <option value="">A definir</option>
-                            {state.funcionarios
-                              .filter((f) => f.ativo)
-                              .map((f) => (
-                                <option key={f.id} value={f.id}>
-                                  {f.nome}
-                                </option>
-                              ))}
+                            {funcionariosAtivos.map((f) => (
+                              <option key={f.id} value={f.id}>
+                                {f.nome}
+                              </option>
+                            ))}
                           </select>
                         </div>
                         <button

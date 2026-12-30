@@ -128,18 +128,33 @@ export function TurnoView({
     }
   }, [isAdmin, dataOp, hojeStr]);
 
+  const funcionariosAtivos = useMemo(() => {
+    const activeFuncIds = new Set(
+      state.usuarios.filter((u) => u.ativo && !u.excluido).map((u) => u.funcionario_id)
+    );
+    return state.funcionarios.filter((f) => f.ativo && activeFuncIds.has(f.id));
+  }, [state.funcionarios, state.usuarios]);
+
   useEffect(() => {
     if (valorEsperadoAnterior !== null && receberEsperado) {
       setValorInicial((valorEsperadoAnterior / 100).toFixed(2).replace('.', ','));
     }
     if (turnoAnterior && lastAutoTurnoAntId.current !== turnoAnterior.id) {
       const u = state.usuarios.find((usr) => usr.id === turnoAnterior.usuario_id);
-      if (u) {
+      if (u && u.ativo && !u.excluido) {
         setEntreguePor(String(u.funcionario_id));
-        lastAutoTurnoAntId.current = turnoAnterior.id;
+      } else {
+        setEntreguePor('');
       }
+      lastAutoTurnoAntId.current = turnoAnterior.id;
     }
   }, [valorEsperadoAnterior, receberEsperado, turnoAnterior?.id, state.usuarios]);
+
+  useEffect(() => {
+    if (entreguePor && !funcionariosAtivos.some((f) => String(f.id) === entreguePor)) {
+      setEntreguePor('');
+    }
+  }, [entreguePor, funcionariosAtivos]);
 
   useEffect(() => {
     if (focusTarget?.tipo === 'turno') {
@@ -638,20 +653,30 @@ export function TurnoView({
                   className="w-full px-3 py-2 text-sm rounded-lg border border-[#DFDCEB] dark:border-[#372866] bg-white dark:bg-[#140E2A] focus:outline-none focus:ring-2 focus:ring-[#4E3596]/30"
                 >
                   <option value="">Não especificado</option>
-                  {state.funcionarios
-                    .filter((f) => f.ativo)
-                    .map((f) => (
-                      <option key={f.id} value={f.id}>
-                        {f.nome}
-                      </option>
-                    ))}
+                  {funcionariosAtivos.map((f) => (
+                    <option key={f.id} value={f.id}>
+                      {f.nome}
+                    </option>
+                  ))}
                 </select>
-                {turnoAnterior && (
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
-                    Puxado automaticamente do turno anterior (#{turnoAnterior.id} —{' '}
-                    <strong>{getUserName(turnoAnterior.usuario_id)}</strong>). Só altere se outra pessoa tiver entregue.
-                  </p>
-                )}
+                {turnoAnterior && (() => {
+                  const antUser = state.usuarios.find((u) => u.id === turnoAnterior.usuario_id);
+                  const antAtivo = Boolean(antUser && antUser.ativo && !antUser.excluido);
+                  return (
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
+                      {antAtivo ? (
+                        <>
+                          Puxado automaticamente do turno anterior (#{turnoAnterior.id} —{' '}
+                          <strong>{getUserName(turnoAnterior.usuario_id)}</strong>). Só altere se outra pessoa tiver entregue.
+                        </>
+                      ) : (
+                        <>
+                          O responsável do turno anterior (#{turnoAnterior.id}) não está mais ativo. Selecione outra pessoa ou deixe não especificado.
+                        </>
+                      )}
+                    </p>
+                  );
+                })()}
               </div>
             </div>
 
