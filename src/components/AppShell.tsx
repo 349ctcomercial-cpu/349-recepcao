@@ -13,6 +13,7 @@ import {
   Settings,
   ShieldAlert,
   Sun,
+  User,
   Wallet,
   Wifi,
   WifiOff,
@@ -66,6 +67,11 @@ const NAV_ITEMS: Array<{
     icon: Settings,
     roles: ['ADMINISTRADOR'],
   },
+  {
+    id: 'perfil',
+    label: 'Meu perfil',
+    icon: User,
+  },
 ];
 
 const ROUTE_TITLES: Record<ViewRoute, string> = {
@@ -79,6 +85,7 @@ const ROUTE_TITLES: Record<ViewRoute, string> = {
   relatorios: 'Relatórios e documentos',
   auditoria: 'Histórico de atividades',
   admin: 'Administração',
+  perfil: 'Meu perfil',
 };
 
 export function AppShell({
@@ -181,7 +188,15 @@ export function AppShell({
       </nav>
 
       <div className="p-4 border-t border-[#E4E1F0] dark:border-[#2F2357] shrink-0 space-y-3">
-        <div className="text-xs">
+        <button
+          type="button"
+          onClick={() => {
+            onNavigate('perfil');
+            setMobileOpen(false);
+          }}
+          className="w-full text-left text-xs p-2 -mx-2 rounded-xl hover:bg-[#F2EFFB] dark:hover:bg-[#261B4B] transition-colors cursor-pointer"
+          title="Editar nome, e-mail e senha"
+        >
           <div className="font-semibold text-slate-900 dark:text-white truncate">
             {usuario.funcionario_nome}
           </div>
@@ -190,7 +205,7 @@ export function AppShell({
             <span aria-hidden="true">·</span>
             <span className="font-mono">{terminal}</span>
           </div>
-        </div>
+        </button>
         <button
           type="button"
           onClick={onLogout}

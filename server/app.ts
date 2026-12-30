@@ -366,6 +366,21 @@ export function createApiApp(options?: {
     res.json({ supabaseConfigured: isSupabaseAdminConfigured });
   });
 
+  app.get('/api/ping', async (_req, res) => {
+    const timestamp = new Date().toISOString();
+    if (!isSupabaseAdminConfigured) {
+      res.json({ ok: true, status: 'ativo', db: 'nao_configurado', timestamp });
+      return;
+    }
+    try {
+      const sb = getSupabaseAdmin();
+      const { error } = await sb.from('configuracoes_sistema').select('chave').limit(1);
+      res.json({ ok: !error, status: 'ativo', db: error ? 'erro' : 'ok', timestamp });
+    } catch {
+      res.json({ ok: false, status: 'ativo', db: 'erro', timestamp });
+    }
+  });
+
   app.get('/api/auth/me', requireAuth, (req: AuthRequest, res) => {
     const { usuario, funcionarioNome, email, primeiroAcesso, terminal } = req.auth!;
     res.json({
@@ -381,6 +396,91 @@ export function createApiApp(options?: {
       },
       terminal,
     });
+  });
+
+  app.patch('/api/auth/perfil', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const schema = z.object({
+        nome: z.string().trim().min(2, 'O nome deve ter pelo menos 2 caracteres.').max(120),
+        email: z.string().trim().email('Informe um e-mail de login válido.').max(160),
+        nova_senha: z.string().min(6, 'A nova senha deve ter no mínimo 6 caracteres.').max(128).optional(),
+      });
+      const data = schema.parse(req.body);
+      const { usuario, funcionarioNome, email: currentEmail, primeiroAcesso, terminal } = req.auth!;
+      const sb = getSupabaseAdmin();
+      const nextEmail = data.email.toLowerCase();
+      const prevEmail = (currentEmail || usuario.login || '').toLowerCase();
+
+      if (!usuario.auth_id) {
+        throw new Error('BAD_REQUEST: Esta conta de acesso não está vinculada ao login.');
+      }
+
+      const authPatch: { email?: string; email_confirm?: boolean; password?: string } = {};
+      const emailChanged = nextEmail !== prevEmail;
+      if (emailChanged) {
+        authPatch.email = nextEmail;
+        authPatch.email_confirm = true;
+      }
+      if (data.nova_senha) {
+        authPatch.password = data.nova_senha;
+      }
+      if (Object.keys(authPatch).length > 0) {
+        const { error: authErr } = await sb.auth.admin.updateUserById(usuario.auth_id, authPatch);
+        if (authErr) {
+          throw new Error(
+            `BAD_REQUEST: ${authErr.message || 'Não foi possível atualizar o e-mail ou senha.'}`
+          );
+        }
+      }
+
+      const { error: funcErr } = await sb
+        .from('funcionarios')
+        .update({ nome: data.nome })
+        .eq('id', usuario.funcionario_id);
+      if (funcErr) throw mapPgError(funcErr, 'Erro ao atualizar nome');
+
+      let nextLogin = usuario.login;
+      if (emailChanged || usuario.login.includes('@')) {
+        const { error: usrErr } = await sb
+          .from('usuarios')
+          .update({ login: nextEmail })
+          .eq('id', usuario.id);
+        if (usrErr) throw mapPgError(usrErr, 'Erro ao atualizar e-mail de login');
+        nextLogin = nextEmail;
+      }
+
+      await appendAudit({
+        tabela: 'usuarios',
+        operacao: 'ATUALIZAR_PERFIL',
+        anterior: { nome: funcionarioNome, login: usuario.login },
+        novo: { nome: data.nome, login: nextLogin, senha_alterada: Boolean(data.nova_senha) },
+        usuario_id: usuario.id,
+        usuario_login: nextLogin,
+        terminal,
+      });
+
+      await broadcastSync('perfil:atualizado', { usuario_id: usuario.id });
+      res.json({
+        ok: true,
+        mensagem: data.nova_senha
+          ? 'Nome, e-mail e senha atualizados com sucesso!'
+          : emailChanged
+            ? 'Dados atualizados! Use o novo e-mail no próximo acesso.'
+            : 'Seus dados foram atualizados com sucesso!',
+        usuario: {
+          id: usuario.id,
+          funcionario_id: usuario.funcionario_id,
+          funcionario_nome: data.nome,
+          login: nextLogin,
+          email: nextEmail,
+          perfil: usuario.perfil,
+          ativo: usuario.ativo,
+          primeiro_acesso: primeiroAcesso,
+        },
+      });
+    } catch (err) {
+      handleError(res, err);
+    }
   });
 
   app.post('/api/auth/concluir-primeiro-acesso', requireAuth, async (req: AuthRequest, res) => {
@@ -599,18 +699,12 @@ export function createApiApp(options?: {
         return defaults;
       };
 
-      const parseParticipantesConfig = (raw?: string) => {
-        if (!raw) return {} as Record<string, Array<{
-          usuario_id: number;
-          confirmado_em: string | null;
-          objecao: string | null;
-          adicionado_por: number;
-          adicionado_em: string;
-        }>>;
+      const parseJsonObject = <T,>(raw?: string): Record<string, T> => {
+        if (!raw) return {};
         try {
           const parsed = JSON.parse(raw);
           if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-            return parsed;
+            return parsed as Record<string, T>;
           }
         } catch {
           // ignore malformed JSON
@@ -683,7 +777,13 @@ export function createApiApp(options?: {
         backups: [],
         configuracoes_sistema: configSistema,
         planos: parsePlanosConfig(configSistema.planos_academia),
-        turnos_participantes: parseParticipantesConfig(configSistema.turnos_participantes),
+        turnos_participantes: parseJsonObject<ParticipanteTurnoRecord[]>(
+          configSistema.turnos_participantes
+        ),
+        turnos_recebido_de: parseJsonObject<number[]>(configSistema.turnos_recebido_de),
+        passagens_interacoes: parseJsonObject<InteracaoPassagemRecord[]>(
+          configSistema.passagens_interacoes
+        ),
         terminais_conectados: getTerminals(),
       });
     } catch (err) {
@@ -699,19 +799,28 @@ export function createApiApp(options?: {
     adicionado_em: string;
   };
 
-  async function loadParticipantesMap(
-    sb: ReturnType<typeof getSupabaseAdmin>
-  ): Promise<Record<string, ParticipanteTurnoRecord[]>> {
+  type InteracaoPassagemRecord = {
+    id: string;
+    tipo: 'COMENTARIO' | 'CONTESTACAO';
+    usuario_id: number;
+    texto: string;
+    criado_em: string;
+  };
+
+  async function loadJsonMap<T>(
+    sb: ReturnType<typeof getSupabaseAdmin>,
+    chave: string
+  ): Promise<Record<string, T>> {
     const { data: row } = await sb
       .from('configuracoes_sistema')
       .select('valor')
-      .eq('chave', 'turnos_participantes')
+      .eq('chave', chave)
       .maybeSingle();
     if (!row?.valor) return {};
     try {
       const parsed = JSON.parse(row.valor);
       if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-        return parsed as Record<string, ParticipanteTurnoRecord[]>;
+        return parsed as Record<string, T>;
       }
     } catch {
       // ignore malformed JSON
@@ -719,15 +828,41 @@ export function createApiApp(options?: {
     return {};
   }
 
-  async function saveParticipantesMap(
+  async function saveJsonMap<T>(
     sb: ReturnType<typeof getSupabaseAdmin>,
-    map: Record<string, ParticipanteTurnoRecord[]>
+    chave: string,
+    map: Record<string, T>,
+    errLabel: string
   ) {
     const { error } = await sb
       .from('configuracoes_sistema')
-      .upsert({ chave: 'turnos_participantes', valor: JSON.stringify(map) });
-    if (error) throw mapPgError(error, 'Erro ao salvar participantes do turno');
+      .upsert({ chave, valor: JSON.stringify(map) });
+    if (error) throw mapPgError(error, errLabel);
   }
+
+  const loadParticipantesMap = (sb: ReturnType<typeof getSupabaseAdmin>) =>
+    loadJsonMap<ParticipanteTurnoRecord[]>(sb, 'turnos_participantes');
+
+  const saveParticipantesMap = (
+    sb: ReturnType<typeof getSupabaseAdmin>,
+    map: Record<string, ParticipanteTurnoRecord[]>
+  ) => saveJsonMap(sb, 'turnos_participantes', map, 'Erro ao salvar participantes do turno');
+
+  const loadRecebidoDeMap = (sb: ReturnType<typeof getSupabaseAdmin>) =>
+    loadJsonMap<number[]>(sb, 'turnos_recebido_de');
+
+  const saveRecebidoDeMap = (
+    sb: ReturnType<typeof getSupabaseAdmin>,
+    map: Record<string, number[]>
+  ) => saveJsonMap(sb, 'turnos_recebido_de', map, 'Erro ao salvar quem entregou o caixa');
+
+  const loadInteracoesMap = (sb: ReturnType<typeof getSupabaseAdmin>) =>
+    loadJsonMap<InteracaoPassagemRecord[]>(sb, 'passagens_interacoes');
+
+  const saveInteracoesMap = (
+    sb: ReturnType<typeof getSupabaseAdmin>,
+    map: Record<string, InteracaoPassagemRecord[]>
+  ) => saveJsonMap(sb, 'passagens_interacoes', map, 'Erro ao salvar interação na passagem');
 
   app.post('/api/turnos/abrir', requireAuth, async (req: AuthRequest, res) => {
     try {
@@ -736,6 +871,7 @@ export function createApiApp(options?: {
         configuracao_id: z.number().int().positive(),
         valor_inicial: z.number().int().min(0),
         entregue_por: z.number().int().positive().nullable().optional(),
+        recebido_de_ids: z.array(z.number().int().positive()).max(15).optional(),
         observacoes: z.string().max(1500).nullable().optional(),
         participantes_ids: z.array(z.number().int().positive()).max(15).optional(),
       });
@@ -757,6 +893,24 @@ export function createApiApp(options?: {
         );
       }
 
+      let resolvedEntreguePor = data.entregue_por ?? null;
+      const recebidoDeReq = Array.from(new Set(data.recebido_de_ids || []));
+      let validRecebidoDeIds: number[] = [];
+      if (recebidoDeReq.length > 0) {
+        const { data: recUsers } = await sb
+          .from('usuarios')
+          .select('id, funcionario_id')
+          .in('id', recebidoDeReq)
+          .eq('ativo', true);
+        validRecebidoDeIds = (recUsers || []).map((u) => Number(u.id));
+        if (!resolvedEntreguePor && recUsers && recUsers.length > 0) {
+          const ordered = recebidoDeReq
+            .map((uid) => recUsers.find((r) => Number(r.id) === uid))
+            .find(Boolean);
+          if (ordered?.funcionario_id) resolvedEntreguePor = Number(ordered.funcionario_id);
+        }
+      }
+
       const { data: inserted, error } = await sb
         .from('turnos')
         .insert({
@@ -765,7 +919,7 @@ export function createApiApp(options?: {
           usuario_id: usuario.id,
           status: 'ABERTO',
           valor_inicial: data.valor_inicial,
-          entregue_por: data.entregue_por ?? null,
+          entregue_por: resolvedEntreguePor,
           saldo_esperado: data.valor_inicial,
           observacoes: data.observacoes?.trim() || null,
           terminal,
@@ -774,6 +928,16 @@ export function createApiApp(options?: {
         .single();
 
       if (error) throw mapPgError(error, 'Já existe um turno aberto para esta data e período');
+
+      if (validRecebidoDeIds.length > 0) {
+        try {
+          const recMap = await loadRecebidoDeMap(sb);
+          recMap[String(inserted.id)] = validRecebidoDeIds;
+          await saveRecebidoDeMap(sb, recMap);
+        } catch {
+          // best-effort metadata save
+        }
+      }
 
       const extras = Array.from(new Set((data.participantes_ids || []).filter((id) => id !== usuario.id)));
       if (extras.length > 0) {
@@ -1503,8 +1667,21 @@ export function createApiApp(options?: {
       if (pass.status !== 'AGUARDANDO') {
         throw new Error('CONFLICT: Esta passagem já foi confirmada e está bloqueada.');
       }
-      if (pass.entregue_por === usuario.id) {
-        throw new Error('FORBIDDEN: O recebimento deve ser confirmado por outro funcionário.');
+      const { data: turnoDoCard } = await sb
+        .from('turnos')
+        .select('id, usuario_id')
+        .eq('id', turnoId)
+        .maybeSingle();
+      const partMapCheck = await loadParticipantesMap(sb);
+      const partListCheck = partMapCheck[String(turnoId)] || [];
+      const isEquipeSaida =
+        pass.entregue_por === usuario.id ||
+        turnoDoCard?.usuario_id === usuario.id ||
+        partListCheck.some((pt) => pt.usuario_id === usuario.id);
+      if (isEquipeSaida) {
+        throw new Error(
+          'FORBIDDEN: Quem trabalhou neste turno não pode confirmar o recebimento. Apenas alguém do próximo turno deve confirmar.'
+        );
       }
 
       const ressalvasClean = data.ressalvas?.trim() || null;
@@ -1572,6 +1749,96 @@ export function createApiApp(options?: {
       handleError(res, err);
     }
   });
+
+  app.post('/api/passagens/:turnoId/interacoes', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const turnoId = Number(req.params.turnoId);
+      if (!Number.isInteger(turnoId) || turnoId <= 0) {
+        throw new Error('BAD_REQUEST: ID de turno inválido.');
+      }
+      const schema = z.object({
+        tipo: z.enum(['COMENTARIO', 'CONTESTACAO']),
+        texto: z.string().trim().min(2, 'Escreva sua mensagem antes de enviar.').max(2000),
+      });
+      const data = schema.parse(req.body);
+      const { usuario, terminal } = req.auth!;
+      const sb = getSupabaseAdmin();
+
+      const { data: pass } = await sb
+        .from('passagens_servico')
+        .select('id, turno_id')
+        .eq('turno_id', turnoId)
+        .maybeSingle();
+      if (!pass) throw new Error('NOT_FOUND: Passagem não encontrada.');
+
+      const map = await loadInteracoesMap(sb);
+      const key = String(turnoId);
+      const entry: InteracaoPassagemRecord = {
+        id: `int_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
+        tipo: data.tipo,
+        usuario_id: usuario.id,
+        texto: data.texto,
+        criado_em: new Date().toISOString(),
+      };
+      map[key] = [...(map[key] || []), entry];
+      await saveInteracoesMap(sb, map);
+
+      await appendAudit({
+        tabela: 'passagens_servico',
+        operacao: data.tipo === 'CONTESTACAO' ? 'CONTESTAR_PASSAGEM' : 'COMENTAR_PASSAGEM',
+        anterior: null,
+        novo: { turno_id: turnoId, tipo: data.tipo, texto: data.texto },
+        usuario_id: usuario.id,
+        usuario_login: usuario.login,
+        terminal,
+      });
+
+      await broadcastSync('passagem:interacao', { turno_id: turnoId });
+      res.status(201).json(entry);
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  app.delete(
+    '/api/admin/passagens/:turnoId/interacoes/:interacaoId',
+    requireAuth,
+    requireRole('ADMINISTRADOR'),
+    async (req: AuthRequest, res) => {
+      try {
+        const turnoId = Number(req.params.turnoId);
+        const interacaoId = String(req.params.interacaoId || '').trim();
+        if (!Number.isInteger(turnoId) || turnoId <= 0 || !interacaoId) {
+          throw new Error('BAD_REQUEST: Identificador inválido.');
+        }
+        const sb = getSupabaseAdmin();
+        const map = await loadInteracoesMap(sb);
+        const key = String(turnoId);
+        const current = map[key] || [];
+        const removed = current.find((it) => it.id === interacaoId);
+        if (!removed) throw new Error('NOT_FOUND: Mensagem não encontrada.');
+        const next = current.filter((it) => it.id !== interacaoId);
+        if (next.length > 0) map[key] = next;
+        else delete map[key];
+        await saveInteracoesMap(sb, map);
+
+        await appendAudit({
+          tabela: 'passagens_servico',
+          operacao: 'EXCLUIR_INTERACAO_ADMIN',
+          anterior: removed as unknown as Record<string, unknown>,
+          novo: null,
+          usuario_id: req.auth!.usuario.id,
+          usuario_login: req.auth!.usuario.login,
+          terminal: req.auth!.terminal,
+        });
+
+        await broadcastSync('passagem:interacao', { turno_id: turnoId });
+        res.json({ ok: true, id: interacaoId });
+      } catch (err) {
+        handleError(res, err);
+      }
+    }
+  );
 
   app.post('/api/pendencias/:id/resolver', requireAuth, async (req: AuthRequest, res) => {
     try {
@@ -2032,6 +2299,16 @@ export function createApiApp(options?: {
           delete partMap[String(id)];
           await saveParticipantesMap(sb, partMap);
         }
+        const recMap = await loadRecebidoDeMap(sb);
+        if (recMap[String(id)]) {
+          delete recMap[String(id)];
+          await saveRecebidoDeMap(sb, recMap);
+        }
+        const intMap = await loadInteracoesMap(sb);
+        if (intMap[String(id)]) {
+          delete intMap[String(id)];
+          await saveInteracoesMap(sb, intMap);
+        }
       } catch {
         // best-effort cleanup
       }
@@ -2314,6 +2591,57 @@ export function createApiApp(options?: {
     }
   });
 
+  app.delete('/api/admin/itens-checklist/:id', requireAuth, requireRole('ADMINISTRADOR'), async (req: AuthRequest, res) => {
+    try {
+      const id = Number(req.params.id);
+      if (!Number.isInteger(id) || id <= 0) {
+        throw new Error('BAD_REQUEST: ID de item inválido.');
+      }
+      const sb = getSupabaseAdmin();
+      const { data: item } = await sb
+        .from('itens_checklist')
+        .select('*')
+        .eq('id', id)
+        .maybeSingle();
+      if (!item) {
+        throw new Error('NOT_FOUND: Item do checklist não encontrado.');
+      }
+
+      const rpcRes = await sb.rpc('admin_excluir_item_checklist', { p_item_id: id });
+      if (rpcRes.error) {
+        if (!isMissingRpc(rpcRes.error)) {
+          throw mapPgError(rpcRes.error, 'Erro ao excluir item do checklist');
+        }
+        const { error: delRegErr } = await sb.from('registros_checklist').delete().eq('item_id', id);
+        if (delRegErr) {
+          if (isProtectedTriggerErr(delRegErr)) {
+            throw new Error(
+              'CONFLICT: Este item possui marcações antigas protegidas. Execute supabase/migrations/0007_atualizacao_completa.sql no SQL Editor do Supabase para liberar a exclusão permanente.'
+            );
+          }
+          throw mapPgError(delRegErr, 'Erro ao remover marcações do item');
+        }
+        const { error: delItemErr } = await sb.from('itens_checklist').delete().eq('id', id);
+        if (delItemErr) throw mapPgError(delItemErr, 'Erro ao excluir item do checklist');
+      }
+
+      await appendAudit({
+        tabela: 'itens_checklist',
+        operacao: 'EXCLUIR_ITEM_CHECKLIST_ADMIN',
+        anterior: item as Record<string, unknown>,
+        novo: null,
+        usuario_id: req.auth!.usuario.id,
+        usuario_login: req.auth!.usuario.login,
+        terminal: req.auth!.terminal,
+      });
+
+      await broadcastSync('admin:checklist');
+      res.json({ ok: true, id });
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
   app.patch('/api/admin/config-sistema', requireAuth, requireRole('ADMINISTRADOR'), async (req: AuthRequest, res) => {
     try {
       const schema = z.object({
@@ -2439,10 +2767,20 @@ export function createApiApp(options?: {
 
       const sb = getSupabaseAdmin();
 
-      const { data: anexos } = await sb.from('anexos').select('caminho');
-      const anexoPaths = (anexos || []).map((a) => String(a.caminho)).filter(Boolean);
-      const { data: oldBackups } = await sb.from('backups').select('arquivo');
-      const backupPaths = (oldBackups || []).map((b) => String(b.arquivo)).filter(Boolean);
+      let anexoPaths: string[] = [];
+      let backupPaths: string[] = [];
+      try {
+        const { data: anexos } = await sb.from('anexos').select('caminho');
+        anexoPaths = (anexos || []).map((a) => String(a.caminho)).filter(Boolean);
+      } catch {
+        // best-effort lookup
+      }
+      try {
+        const { data: oldBackups } = await sb.from('backups').select('arquivo');
+        backupPaths = (oldBackups || []).map((b) => String(b.arquivo)).filter(Boolean);
+      } catch {
+        // best-effort lookup
+      }
 
       const rpcRes = await sb.rpc('admin_limpar_todos_registros');
       if (rpcRes.error) {
@@ -2466,13 +2804,19 @@ export function createApiApp(options?: {
           if (delErr) {
             if (isProtectedTriggerErr(delErr)) {
               throw new Error(
-                'CONFLICT: Existem registros encerrados protegidos. Peça ao suporte para rodar a atualização de liberação de limpeza uma única vez.'
+                'CONFLICT: Existem registros encerrados protegidos. Execute uma única vez o arquivo supabase/migrations/0007_atualizacao_completa.sql no SQL Editor do Supabase para liberar a limpeza e reiniciar a numeração #1 dos turnos.'
               );
+            }
+            if (delErr.code === '42P01' || delErr.code === 'PGRST205') {
+              continue;
             }
             throw mapPgError(delErr, `Erro ao limpar ${tbl}`);
           }
         }
-        await sb.from('configuracoes_sistema').delete().eq('chave', 'turnos_participantes');
+        await sb
+          .from('configuracoes_sistema')
+          .delete()
+          .in('chave', ['turnos_participantes', 'turnos_recebido_de', 'passagens_interacoes']);
       }
 
       const allFiles = [...anexoPaths, ...backupPaths];

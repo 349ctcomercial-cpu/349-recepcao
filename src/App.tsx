@@ -10,6 +10,7 @@ import { FinanceiroView } from './components/views/FinanceiroView';
 import { HistoricoView } from './components/views/HistoricoView';
 import { OcorrenciasView } from './components/views/OcorrenciasView';
 import { PassagemView } from './components/views/PassagemView';
+import { PerfilView } from './components/views/PerfilView';
 import { RelatoriosView } from './components/views/RelatoriosView';
 import { TurnoView } from './components/views/TurnoView';
 import { apiRequest, getAuthToken, setAuthToken, setCurrentTerminal } from './lib/api';
@@ -271,12 +272,18 @@ export default function App() {
 
     connect();
 
+    // 3. Keep-alive gentle ping every 10 minutes while logged in
+    const keepAliveTimer = window.setInterval(() => {
+      void fetch('/api/ping').catch(() => undefined);
+    }, 10 * 60 * 1000);
+
     return () => {
       closedByEffect = true;
       setWsConnected(false);
       setRealtimeConnected(false);
       if (reconnectTimer) window.clearTimeout(reconnectTimer);
       if (pingTimer) window.clearInterval(pingTimer);
+      window.clearInterval(keepAliveTimer);
       ws?.close();
       if (rtChannel && supabase) {
         void supabase.removeChannel(rtChannel);
@@ -384,6 +391,24 @@ export default function App() {
             resumo: `${getNome(pt.usuario_id)}: “${pt.objecao.slice(0, 90)}${pt.objecao.length > 90 ? '...' : ''}”`,
             route: emPass ? 'passagem' : 'turno',
             targetTipo: emPass ? 'passagem' : 'turno',
+            targetId: tId,
+          });
+        }
+      }
+    }
+
+    // 3b. CRITICA: Contestações / reclamações nos cards de passagem
+    for (const [tIdStr, interacoes] of Object.entries(state.passagens_interacoes || {})) {
+      const tId = Number(tIdStr);
+      for (const it of interacoes) {
+        if (it.tipo === 'CONTESTACAO') {
+          list.push({
+            id: `pass-contest-${tId}-${it.id}`,
+            severidade: 'CRITICA',
+            titulo: `Contestação na Passagem do Turno #${tId}`,
+            resumo: `${getNome(it.usuario_id)}: “${it.texto.slice(0, 90)}${it.texto.length > 90 ? '...' : ''}”`,
+            route: 'passagem',
+            targetTipo: 'passagem',
             targetId: tId,
           });
         }
@@ -567,7 +592,13 @@ export default function App() {
       ) : (
         <>
           {route === 'dashboard' && (
-            <DashboardView state={state} turnoAtivo={turnoAtivo} onNavigate={setRoute} />
+            <DashboardView
+              state={state}
+              usuario={session.usuario}
+              turnoAtivo={turnoAtivo}
+              onNavigate={setRoute}
+              onOpenFocus={handleOpenFocus}
+            />
           )}
           {route === 'turno' && (
             <TurnoView
@@ -636,6 +667,16 @@ export default function App() {
               onRefresh={refreshState}
               onNotify={notify}
               onNavigate={setRoute}
+            />
+          )}
+          {route === 'perfil' && (
+            <PerfilView
+              usuario={session.usuario}
+              onUpdatedUsuario={(updated) =>
+                setSession((prev) => (prev ? { ...prev, usuario: updated } : prev))
+              }
+              onRefresh={refreshState}
+              onNotify={notify}
             />
           )}
         </>

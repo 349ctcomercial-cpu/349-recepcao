@@ -58,6 +58,8 @@ export function AdminView({
   const [novoTurnoEntrada, setNovoTurnoEntrada] = useState('06:00');
   const [novoTurnoSaida, setNovoTurnoSaida] = useState('14:00');
   const [novoItemNome, setNovoItemNome] = useState('');
+  const [confirmDeleteItemId, setConfirmDeleteItemId] = useState<number | null>(null);
+  const [deletingItemId, setDeletingItemId] = useState<number | null>(null);
 
   // Plans
   const [novoPlanoNome, setNovoPlanoNome] = useState('');
@@ -254,6 +256,20 @@ export function AdminView({
     }
   }
 
+  async function handleDeleteChecklistItem(id: number, nomeItem: string) {
+    setDeletingItemId(id);
+    try {
+      await apiRequest(`/api/admin/itens-checklist/${id}`, { method: 'DELETE' });
+      setConfirmDeleteItemId(null);
+      await onRefresh();
+      onNotify(`Item "${nomeItem}" excluído permanentemente.`, 'ok');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Erro ao excluir item.', 'err');
+    } finally {
+      setDeletingItemId(null);
+    }
+  }
+
   async function handleAddPlano(e: React.FormEvent) {
     e.preventDefault();
     const nomeTrim = novoPlanoNome.trim();
@@ -331,7 +347,10 @@ export function AdminView({
       setWipeModalOpen(false);
       setWipeInput('');
       await onRefresh();
-      onNotify('Todos os registros foram apagados. As contas de usuários foram mantidas.', 'ok');
+      onNotify(
+        'Registros antigos apagados e numeração # dos turnos reiniciada para #1. Contas, checklist, horários e planos foram mantidos.',
+        'ok'
+      );
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Não foi possível limpar os registros.';
       setWipeError(msg);
@@ -922,17 +941,49 @@ export function AdminView({
           </form>
           <div className="divide-y divide-[#EEEBF6] dark:divide-[#281E4A] text-xs max-h-56 overflow-y-auto">
             {state.itens_checklist.map((i) => (
-              <div key={i.id} className="py-2 flex justify-between items-center">
-                <span className={i.ativo ? 'font-medium' : 'text-slate-400 line-through'}>
+              <div key={i.id} className="py-2 flex justify-between items-center gap-2">
+                <span className={i.ativo ? 'font-medium truncate' : 'text-slate-400 line-through truncate'}>
                   {i.nome}
                 </span>
-                <button
-                  type="button"
-                  onClick={() => void toggleChecklistItem(i.id, i.nome, i.ordem, i.ativo)}
-                  className="text-[#4E3596] dark:text-[#E4FE43] hover:underline cursor-pointer"
-                >
-                  {i.ativo ? 'Desativar' : 'Ativar'}
-                </button>
+                <div className="flex items-center gap-2.5 shrink-0">
+                  {confirmDeleteItemId === i.id ? (
+                    <>
+                      <button
+                        type="button"
+                        disabled={deletingItemId === i.id}
+                        onClick={() => void handleDeleteChecklistItem(i.id, i.nome)}
+                        className="px-2 py-0.5 text-[11px] font-semibold rounded bg-red-700 hover:bg-red-800 text-white disabled:opacity-50 cursor-pointer"
+                      >
+                        {deletingItemId === i.id ? '...' : 'Confirmar'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteItemId(null)}
+                        className="px-2 py-0.5 text-[11px] rounded border border-[#DFDCEB] dark:border-[#372866] cursor-pointer"
+                      >
+                        Cancelar
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => void toggleChecklistItem(i.id, i.nome, i.ordem, i.ativo)}
+                        className="text-[#4E3596] dark:text-[#E4FE43] hover:underline cursor-pointer"
+                      >
+                        {i.ativo ? 'Desativar' : 'Ativar'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteItemId(i.id)}
+                        className="inline-flex items-center gap-1 text-red-700 dark:text-red-400 hover:underline cursor-pointer"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                        <span>Excluir</span>
+                      </button>
+                    </>
+                  )}
+                </div>
               </div>
             ))}
           </div>
@@ -970,10 +1021,10 @@ export function AdminView({
             Zerar todos os registros (mantendo as contas de usuários)
           </h3>
           <p className="text-xs text-red-700/90 dark:text-red-200/80 max-w-2xl">
-            Apaga definitivamente todos os turnos, passagens, lançamentos de caixa, vendas,
-            checklists, ocorrências, fotos, pendências e histórico ({totalRegistros} registro(s) no
-            momento). As contas de usuários, horários de turnos, itens do checklist e planos são
-            mantidos intactos.
+            Apaga somente os lançamentos antigos (turnos, passagens, caixa, vendas, marcações de
+            checklist, ocorrências, fotos, pendências e atividades — {totalRegistros} registro(s) no
+            momento) e <strong>reinicia o número # dos turnos para #1</strong>. Contas de usuários,
+            itens do checklist, horários predefinidos, planos e nome da academia são mantidos intactos.
           </p>
         </div>
         <button
@@ -997,10 +1048,10 @@ export function AdminView({
               Confirmar limpeza total dos registros
             </h3>
             <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-              Esta ação <strong>não pode ser desfeita</strong>. Todos os turnos, passagens,
-              movimentações de caixa, checklists, ocorrências, anexos e atividades serão apagados
-              definitivamente. Todas as <strong>contas de usuários</strong> continuarão funcionando
-              normalmente.
+              Esta ação <strong>não pode ser desfeita</strong>. Apenas os lançamentos anteriores
+              (turnos, passagens, movimentações de caixa, ocorrências, fotos, pendências e
+              atividades) serão apagados e o <strong>próximo turno voltará a ser #1</strong>. Contas
+              de usuários, itens do checklist, horários de turno e planos continuam intactos.
             </p>
             <div>
               <label className="block text-xs font-medium text-slate-700 dark:text-slate-200 mb-1.5">

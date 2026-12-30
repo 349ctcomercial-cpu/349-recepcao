@@ -218,6 +218,14 @@ export interface ResumoFinanceiroTurno {
   saldo_esperado: number;
 }
 
+export interface InteracaoPassagem {
+  id: string;
+  tipo: 'COMENTARIO' | 'CONTESTACAO';
+  usuario_id: number;
+  texto: string;
+  criado_em: string;
+}
+
 export interface AppStatePayload {
   estabelecimento: string;
   funcionarios: Funcionario[];
@@ -235,6 +243,8 @@ export interface AppStatePayload {
   configuracoes_sistema: Record<string, string>;
   planos: PlanoAcademia[];
   turnos_participantes: Record<string, ParticipanteTurno[]>;
+  turnos_recebido_de: Record<string, number[]>;
+  passagens_interacoes: Record<string, InteracaoPassagem[]>;
   terminais_conectados: TerminalConectado[];
 }
 
@@ -248,4 +258,5 @@ export type ViewRoute =
   | 'historico'
   | 'relatorios'
   | 'admin'
-  | 'auditoria';
+  | 'auditoria'
+  | 'perfil';

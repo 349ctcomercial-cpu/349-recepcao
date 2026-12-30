@@ -1,0 +1,24 @@
+name: Keep Alive Ping
+
+on:
+  schedule:
+    # Executa a cada 12 horas para manter o banco e a hospedagem ativos
+    - cron: '0 */12 * * *'
+  workflow_dispatch:
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    env:
+      APP_URL: ${{ secrets.APP_URL }}
+    steps:
+      - name: Ping application and database
+        if: env.APP_URL != ''
+        run: |
+          TARGET="${APP_URL%/}/api/ping"
+          echo "Checking $TARGET"
+          curl -fsSL --retry 2 --max-time 20 "$TARGET"
+          echo ""
+      - name: Skip when APP_URL secret is not configured
+        if: env.APP_URL == ''
+        run: echo "Configure o secret APP_URL nas configuracoes do repositorio para ativar o ping automatico."

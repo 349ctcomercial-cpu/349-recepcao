@@ -1,4 +1,14 @@
-import { AlertCircle, ArrowRight, CheckCircle2, Lock, Trash2, UserCheck, Users } from 'lucide-react';
+import {
+  AlertCircle,
+  ArrowRight,
+  CheckCircle2,
+  Lock,
+  MessageSquare,
+  Send,
+  Trash2,
+  UserCheck,
+  Users,
+} from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { apiRequest } from '../../lib/api';
 import {
@@ -43,6 +53,13 @@ export function PassagemView({
   const [deletingPassId, setDeletingPassId] = useState<number | null>(null);
   const [confirmDeletePendId, setConfirmDeletePendId] = useState<number | null>(null);
   const [deletingPendId, setDeletingPendId] = useState<number | null>(null);
+  const [interacaoTipoByTurno, setInteracaoTipoByTurno] = useState<
+    Record<number, 'COMENTARIO' | 'CONTESTACAO'>
+  >({});
+  const [interacaoTextoByTurno, setInteracaoTextoByTurno] = useState<Record<number, string>>({});
+  const [busyInteracaoTurno, setBusyInteracaoTurno] = useState<number | null>(null);
+  const [confirmDeleteIntKey, setConfirmDeleteIntKey] = useState<string | null>(null);
+  const [deletingIntKey, setDeletingIntKey] = useState<string | null>(null);
 
   const isAdmin = usuario.perfil === 'ADMINISTRADOR';
 
@@ -189,6 +206,60 @@ export function PassagemView({
       onNotify(msg, 'err');
     } finally {
       setBusyParticipacaoTurno(null);
+    }
+  }
+
+  async function enviarInteracao(turnoId: number) {
+    const tipo = interacaoTipoByTurno[turnoId] || 'COMENTARIO';
+    const texto = (interacaoTextoByTurno[turnoId] || '').trim();
+    if (texto.length < 2) {
+      const msg = 'Escreva sua mensagem antes de enviar.';
+      setErrorByTurno((prev) => ({ ...prev, [turnoId]: msg }));
+      onNotify(msg, 'err');
+      return;
+    }
+    setBusyInteracaoTurno(turnoId);
+    setErrorByTurno((prev) => {
+      const next = { ...prev };
+      delete next[turnoId];
+      return next;
+    });
+    try {
+      await apiRequest(`/api/passagens/${turnoId}/interacoes`, {
+        method: 'POST',
+        body: { tipo, texto },
+      });
+      setInteracaoTextoByTurno((prev) => ({ ...prev, [turnoId]: '' }));
+      await onRefresh();
+      onNotify(
+        tipo === 'CONTESTACAO'
+          ? 'Contestação registrada! O administrador foi alertado.'
+          : 'Comentário adicionado à passagem.',
+        'ok'
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Erro ao enviar mensagem.';
+      setErrorByTurno((prev) => ({ ...prev, [turnoId]: msg }));
+      onNotify(msg, 'err');
+    } finally {
+      setBusyInteracaoTurno(null);
+    }
+  }
+
+  async function excluirInteracaoAdmin(turnoId: number, interacaoId: string) {
+    const key = `${turnoId}:${interacaoId}`;
+    setDeletingIntKey(key);
+    try {
+      await apiRequest(`/api/admin/passagens/${turnoId}/interacoes/${encodeURIComponent(interacaoId)}`, {
+        method: 'DELETE',
+      });
+      setConfirmDeleteIntKey(null);
+      await onRefresh();
+      onNotify('Mensagem removida.', 'ok');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Erro ao remover mensagem.', 'err');
+    } finally {
+      setDeletingIntKey(null);
     }
   }
 
@@ -353,14 +424,24 @@ export function PassagemView({
             const pends = state.pendencias.filter((pd) => pd.turno_id === p.turno_id);
             const pendsAbertasTurno = pends.filter((pd) => !pd.resolvida_em).length;
             const temDivergencia = Boolean(turno && (turno.diferenca ?? 0) !== 0);
-            const isOwner = p.entregue_por === usuario.id;
             const locked = p.status !== 'AGUARDANDO';
             const cardError = errorByTurno[p.turno_id];
             const participantes = state.turnos_participantes?.[String(p.turno_id)] || [];
+            const isEquipeSaida =
+              p.entregue_por === usuario.id ||
+              turno?.usuario_id === usuario.id ||
+              participantes.some((pt) => pt.usuario_id === usuario.id);
+            const interacoes = state.passagens_interacoes?.[String(p.turno_id)] || [];
+            const temContestacao = interacoes.some((it) => it.tipo === 'CONTESTACAO');
             const pendentesPart = participantes.filter((pt) => !pt.confirmado_em);
             const comObjecao = participantes.filter((pt) => Boolean(pt.objecao));
             const meuRegistroPart = participantes.find((pt) => pt.usuario_id === usuario.id);
             const isHighlighted = highlightedTurnoId === p.turno_id;
+            const tipoDraft = interacaoTipoByTurno[p.turno_id] || 'COMENTARIO';
+            const textoDraft = interacaoTextoByTurno[p.turno_id] || '';
+            const equipeSaidaNomes = Array.from(
+              new Set([p.entregue_por, ...(turno ? [turno.usuario_id] : []), ...participantes.map((pt) => pt.usuario_id)])
+            ).map((uid) => getUserName(uid));
 
             return (
               <div
@@ -369,7 +450,7 @@ export function PassagemView({
                 className={`rounded-xl p-6 space-y-4 border-2 transition-all ${
                   isHighlighted
                     ? 'ring-4 ring-amber-400/70 dark:ring-[#E4FE43]/60 border-amber-500 dark:border-[#E4FE43] bg-amber-50/30 dark:bg-[#241A47]'
-                    : temDivergencia || comObjecao.length > 0
+                    : temDivergencia || comObjecao.length > 0 || temContestacao
                       ? 'bg-red-50/40 dark:bg-red-950/20 border-red-400 dark:border-red-700'
                       : 'bg-white dark:bg-[#1B1336] border-[#E4E1F0] dark:border-[#2F2357]'
                 }`}
@@ -397,8 +478,14 @@ export function PassagemView({
                       {turno ? ` · ${formatDateBR(turno.data_operacao)}` : ''}
                     </div>
                     <h3 className="text-base font-semibold text-slate-900 dark:text-white mt-0.5">
-                      Entregue por {getUserName(p.entregue_por)}
+                      Entregou o turno (saída): {equipeSaidaNomes.join(', ')}
                     </h3>
+                    <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                      Recebido por (próximo turno):{' '}
+                      <strong className="text-slate-800 dark:text-slate-200">
+                        {p.recebido_por ? getUserName(p.recebido_por) : 'Aguardando próximo turno'}
+                      </strong>
+                    </div>
                   </div>
 
                   <div className="flex flex-wrap items-center gap-3">
@@ -560,7 +647,7 @@ export function PassagemView({
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex items-center gap-1.5 font-bold text-slate-900 dark:text-white">
                         <Users className="w-4 h-4 shrink-0" />
-                        <span>Confirmação da equipe do turno</span>
+                        <span>Confirmação de quem trabalhou neste turno</span>
                       </div>
                       <span className="font-mono text-[11px] font-semibold">
                         {participantes.length - pendentesPart.length}/{participantes.length} confirmaram
@@ -660,7 +747,7 @@ export function PassagemView({
                 {locked ? (
                   <div className="pt-3 border-t border-[#EEEBF6] dark:border-[#281E4A] text-xs text-slate-600 dark:text-slate-400 flex flex-wrap gap-x-6 gap-y-1">
                     <span>
-                      Recebido por:{' '}
+                      Recebido por (próximo turno):{' '}
                       <strong className="text-slate-900 dark:text-white">
                         {getUserName(p.recebido_por)}
                       </strong>
@@ -672,11 +759,11 @@ export function PassagemView({
                       </span>
                     )}
                   </div>
-                ) : isOwner ? (
+                ) : isEquipeSaida ? (
                   <div className="pt-3 border-t border-[#EEEBF6] dark:border-[#281E4A] flex items-start gap-2 text-xs text-slate-600 dark:text-slate-300 bg-[#F7F5FC] dark:bg-[#140E2A] p-3 rounded-lg border border-[#E4E1F0] dark:border-[#2F2357]">
                     <UserCheck className="w-4 h-4 shrink-0 text-[#4E3596] dark:text-[#E4FE43] mt-0.5" />
                     <span>
-                      Você encerrou e entregou este turno. Por segurança, quem precisa confirmar o recebimento é o <strong>próximo funcionário</strong> logado com a própria conta.
+                      Você fez parte da equipe que entregou este turno. Por segurança, quem precisa confirmar o recebimento é alguém do <strong>próximo turno</strong> com a própria conta.
                     </span>
                   </div>
                 ) : (
@@ -721,6 +808,159 @@ export function PassagemView({
                     </div>
                   </div>
                 )}
+
+                {/* Comentários e Contestações (aberto a qualquer funcionário, mesmo após bloqueio) */}
+                <div className="pt-3 border-t border-[#EEEBF6] dark:border-[#281E4A] space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 text-xs font-semibold text-[#362569] dark:text-[#E4FE43]">
+                      <MessageSquare className="w-3.5 h-3.5" />
+                      <span>Comentários e contestações ({interacoes.length})</span>
+                    </div>
+                    <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                      Qualquer funcionário pode comentar ou contestar
+                    </span>
+                  </div>
+
+                  {interacoes.length > 0 && (
+                    <div className="space-y-2">
+                      {interacoes.map((it) => {
+                        const isContest = it.tipo === 'CONTESTACAO';
+                        const intKey = `${p.turno_id}:${it.id}`;
+                        return (
+                          <div
+                            key={it.id}
+                            className={`p-3 rounded-lg border text-xs space-y-1 ${
+                              isContest
+                                ? 'bg-red-50 dark:bg-red-950/40 border-red-300 dark:border-red-800 text-red-950 dark:text-red-100'
+                                : 'bg-[#F7F5FC] dark:bg-[#140E2A] border-[#E4E1F0] dark:border-[#2F2357] text-slate-800 dark:text-slate-200'
+                            }`}
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex items-center gap-2">
+                                <span
+                                  className={`text-[10px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded ${
+                                    isContest
+                                      ? 'bg-red-600 text-white'
+                                      : 'bg-[#362569] text-white dark:bg-[#E4FE43] dark:text-[#1D123D]'
+                                  }`}
+                                >
+                                  {isContest ? 'Contestação' : 'Comentário'}
+                                </span>
+                                <span className="font-semibold">{getUserName(it.usuario_id)}</span>
+                                <span className="text-[11px] font-mono opacity-70">
+                                  {formatDateTimeBR(it.criado_em)}
+                                </span>
+                              </div>
+                              {isAdmin &&
+                                (confirmDeleteIntKey === intKey ? (
+                                  <span className="inline-flex items-center gap-1.5">
+                                    <button
+                                      type="button"
+                                      disabled={deletingIntKey === intKey}
+                                      onClick={() => void excluirInteracaoAdmin(p.turno_id, it.id)}
+                                      className="px-2 py-0.5 text-[10px] font-semibold rounded bg-red-700 hover:bg-red-800 text-white cursor-pointer"
+                                    >
+                                      Confirmar
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setConfirmDeleteIntKey(null)}
+                                      className="px-2 py-0.5 text-[10px] rounded border border-[#DFDCEB] dark:border-[#372866] cursor-pointer"
+                                    >
+                                      Cancelar
+                                    </button>
+                                  </span>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmDeleteIntKey(intKey)}
+                                    className="text-[11px] text-red-700 dark:text-red-400 hover:underline cursor-pointer"
+                                  >
+                                    Excluir
+                                  </button>
+                                ))}
+                            </div>
+                            <p className="whitespace-pre-line leading-relaxed">{it.texto}</p>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  <div className="space-y-2 bg-[#F7F5FC] dark:bg-[#140E2A] p-3 rounded-lg border border-[#E4E1F0] dark:border-[#2F2357]">
+                    <div className="flex flex-wrap items-center gap-2 text-xs">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setInteracaoTipoByTurno((prev) => ({
+                            ...prev,
+                            [p.turno_id]: 'COMENTARIO',
+                          }))
+                        }
+                        className={`px-3 py-1 rounded-md font-semibold cursor-pointer transition-colors ${
+                          tipoDraft === 'COMENTARIO'
+                            ? 'bg-[#362569] text-white dark:bg-[#E4FE43] dark:text-[#1D123D]'
+                            : 'border border-[#DFDCEB] dark:border-[#372866] text-slate-600 dark:text-slate-300'
+                        }`}
+                      >
+                        Comentário / Observação
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setInteracaoTipoByTurno((prev) => ({
+                            ...prev,
+                            [p.turno_id]: 'CONTESTACAO',
+                          }))
+                        }
+                        className={`px-3 py-1 rounded-md font-semibold cursor-pointer transition-colors ${
+                          tipoDraft === 'CONTESTACAO'
+                            ? 'bg-red-600 text-white'
+                            : 'border border-red-300 dark:border-red-800 text-red-700 dark:text-red-300'
+                        }`}
+                      >
+                        Contestação / Reclamação
+                      </button>
+                    </div>
+                    <div className="flex flex-col sm:flex-row gap-2">
+                      <input
+                        type="text"
+                        value={textoDraft}
+                        onChange={(e) =>
+                          setInteracaoTextoByTurno((prev) => ({
+                            ...prev,
+                            [p.turno_id]: e.target.value,
+                          }))
+                        }
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            void enviarInteracao(p.turno_id);
+                          }
+                        }}
+                        placeholder={
+                          tipoDraft === 'CONTESTACAO'
+                            ? 'Descreva sua contestação ou reclamação sobre esta passagem...'
+                            : 'Escreva uma observação ou comentário sobre esta passagem...'
+                        }
+                        className="flex-1 px-3 py-2 text-xs rounded-lg border border-[#DFDCEB] dark:border-[#372866] bg-white dark:bg-[#1B1336]"
+                      />
+                      <button
+                        type="button"
+                        disabled={busyInteracaoTurno === p.turno_id || textoDraft.trim().length < 2}
+                        onClick={() => void enviarInteracao(p.turno_id)}
+                        className={`inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-lg text-white disabled:opacity-50 cursor-pointer whitespace-nowrap ${
+                          tipoDraft === 'CONTESTACAO'
+                            ? 'bg-red-700 hover:bg-red-800'
+                            : 'bg-[#362569] hover:bg-[#2A1C54] dark:bg-[#E4FE43] dark:hover:bg-[#d5f132] dark:text-[#1D123D]'
+                        }`}
+                      >
+                        <Send className="w-3.5 h-3.5" />
+                        <span>{busyInteracaoTurno === p.turno_id ? 'Enviando...' : 'Enviar'}</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
               </div>
             );
           })
