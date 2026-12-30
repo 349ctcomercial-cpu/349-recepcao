@@ -4,6 +4,7 @@ import {
   CheckCircle2,
   Lock,
   MessageSquare,
+  PackageSearch,
   Send,
   Trash2,
   UserCheck,
@@ -11,6 +12,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { apiRequest } from '../../lib/api';
+import { AuthImage } from '../AuthImage';
 import {
   formatBRL,
   formatDateBR,
@@ -634,6 +636,59 @@ export function PassagemView({
                   </div>
                 )}
 
+                {(() => {
+                  const achadosTurno = (state.achados_perdidos || []).filter(
+                    (a) => a.turno_id === p.turno_id
+                  );
+                  if (achadosTurno.length === 0) return null;
+                  return (
+                    <div className="text-xs space-y-2 bg-[#F7F5FC] dark:bg-[#140E2A] p-3.5 rounded-lg border border-[#E4E1F0] dark:border-[#2F2357]">
+                      <div className="flex items-center gap-1.5 font-semibold text-slate-700 dark:text-slate-200">
+                        <PackageSearch className="w-3.5 h-3.5 text-[#4E3596] dark:text-[#E4FE43]" />
+                        <span>Achados e perdidos deste turno ({achadosTurno.length})</span>
+                      </div>
+                      <div className="space-y-2">
+                        {achadosTurno.map((a) => (
+                          <div
+                            key={a.id}
+                            className="flex items-start gap-2.5 text-[11px] text-slate-600 dark:text-slate-300"
+                          >
+                            {a.foto_caminho && (
+                              <AuthImage
+                                filename={a.foto_caminho}
+                                alt={a.titulo}
+                                className="w-10 h-10"
+                              />
+                            )}
+                            <div className="min-w-0">
+                              <div className="font-semibold text-slate-900 dark:text-white">
+                                {a.titulo}{' '}
+                                <span
+                                  className={
+                                    a.status === 'DEVOLVIDO'
+                                      ? 'text-emerald-700 dark:text-emerald-400 font-medium'
+                                      : 'text-amber-700 dark:text-amber-400 font-medium'
+                                  }
+                                >
+                                  ({a.status === 'DEVOLVIDO' ? 'Achado / devolvido' : 'Perdido'})
+                                </span>
+                              </div>
+                              {a.descricao && <div className="truncate">{a.descricao}</div>}
+                              {a.status === 'DEVOLVIDO' && (
+                                <div className="text-slate-500 dark:text-slate-400">
+                                  Resolvido por {getUserName(a.encontrado_por)}
+                                  {a.entregue_para ? ` · Entregue para: ${a.entregue_para}` : ''}
+                                  {a.encontrado_em ? ` (${formatDateTimeBR(a.encontrado_em)})` : ''}
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  );
+                })()}
+
                 {participantes.length > 0 && (
                   <div
                     className={`p-4 rounded-lg border-l-4 text-xs space-y-2.5 ${
@@ -887,6 +942,7 @@ export function PassagemView({
                     </div>
                   )}
 
+                  {(state.personalizacoes?.permitir_comentarios_passagem !== false) && (
                   <div className="space-y-2 bg-[#F7F5FC] dark:bg-[#140E2A] p-3 rounded-lg border border-[#E4E1F0] dark:border-[#2F2357]">
                     <div className="flex flex-wrap items-center gap-2 text-xs">
                       <button
@@ -960,6 +1016,7 @@ export function PassagemView({
                       </button>
                     </div>
                   </div>
+                  )}
                 </div>
               </div>
             );

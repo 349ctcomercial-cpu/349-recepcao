@@ -225,47 +225,52 @@ BEGIN
   PERFORM set_config('app.admin_override', 'true', true);
 
   IF to_regclass('public.anexos') IS NOT NULL THEN
-    DELETE FROM public.anexos;
+    DELETE FROM public.anexos WHERE id >= 0;
   END IF;
   IF to_regclass('public.ocorrencias') IS NOT NULL THEN
-    DELETE FROM public.ocorrencias;
+    DELETE FROM public.ocorrencias WHERE id >= 0;
     GET DIAGNOSTICS v_ocs = ROW_COUNT;
   END IF;
   IF to_regclass('public.vendas_planos') IS NOT NULL THEN
-    DELETE FROM public.vendas_planos;
+    DELETE FROM public.vendas_planos WHERE movimentacao_id >= 0;
   END IF;
   IF to_regclass('public.movimentacoes_financeiras') IS NOT NULL THEN
-    DELETE FROM public.movimentacoes_financeiras;
+    DELETE FROM public.movimentacoes_financeiras WHERE id >= 0;
     GET DIAGNOSTICS v_movs = ROW_COUNT;
   END IF;
   IF to_regclass('public.registros_checklist') IS NOT NULL THEN
-    DELETE FROM public.registros_checklist;
+    DELETE FROM public.registros_checklist WHERE id >= 0;
     GET DIAGNOSTICS v_checks = ROW_COUNT;
   END IF;
   IF to_regclass('public.pendencias') IS NOT NULL THEN
-    DELETE FROM public.pendencias;
+    DELETE FROM public.pendencias WHERE id >= 0;
     GET DIAGNOSTICS v_pends = ROW_COUNT;
   END IF;
   IF to_regclass('public.passagens_servico') IS NOT NULL THEN
-    DELETE FROM public.passagens_servico;
+    DELETE FROM public.passagens_servico WHERE id >= 0;
     GET DIAGNOSTICS v_passagens = ROW_COUNT;
   END IF;
   IF to_regclass('public.turnos') IS NOT NULL THEN
-    DELETE FROM public.turnos;
+    DELETE FROM public.turnos WHERE id >= 0;
     GET DIAGNOSTICS v_turnos = ROW_COUNT;
   END IF;
   IF to_regclass('public.backups') IS NOT NULL THEN
-    DELETE FROM public.backups;
+    DELETE FROM public.backups WHERE id >= 0;
   END IF;
   IF to_regclass('public.auditoria') IS NOT NULL THEN
-    DELETE FROM public.auditoria;
+    DELETE FROM public.auditoria WHERE id >= 0;
     GET DIAGNOSTICS v_aud = ROW_COUNT;
   END IF;
 
   -- Remove apenas os metadados vinculados aos turnos antigos (preserva planos, estabelecimento etc.)
   IF to_regclass('public.configuracoes_sistema') IS NOT NULL THEN
     DELETE FROM public.configuracoes_sistema
-    WHERE chave IN ('turnos_participantes', 'turnos_recebido_de', 'passagens_interacoes');
+    WHERE chave IN (
+      'turnos_participantes',
+      'turnos_recebido_de',
+      'passagens_interacoes',
+      'achados_perdidos'
+    );
   END IF;
 
   -- Reinicia a numeração (#1, #2, ...) das tabelas operacionais

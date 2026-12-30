@@ -226,6 +226,35 @@ export interface InteracaoPassagem {
   criado_em: string;
 }
 
+export interface ItemAchadoPerdido {
+  id: number;
+  titulo: string;
+  descricao: string;
+  local_encontrado: string;
+  provavel_dono: string;
+  data_perdido: string; // YYYY-MM-DD
+  turno_id: number | null;
+  foto_caminho: string | null;
+  status: 'PERDIDO' | 'DEVOLVIDO';
+  registrado_por: number;
+  registrado_em: string;
+  encontrado_em: string | null;
+  encontrado_por: number | null;
+  entregue_para: string | null;
+}
+
+export interface PersonalizacoesAdmin {
+  valor_inicial_padrao: number; // centavos
+  mensagem_boas_vindas: string;
+  lembrete_fechamento: string;
+  habilitar_achados_perdidos: boolean;
+  permitir_comentarios_passagem: boolean;
+  aviso_checklist_antes_fechar: boolean;
+  alertar_abertura_diferenca: boolean;
+  alertar_checklist_recorrente: boolean;
+  valor_minimo_alerta_caixa: number; // centavos
+}
+
 export interface AppStatePayload {
   estabelecimento: string;
   funcionarios: Funcionario[];
@@ -245,6 +274,8 @@ export interface AppStatePayload {
   turnos_participantes: Record<string, ParticipanteTurno[]>;
   turnos_recebido_de: Record<string, number[]>;
   passagens_interacoes: Record<string, InteracaoPassagem[]>;
+  achados_perdidos: ItemAchadoPerdido[];
+  personalizacoes: PersonalizacoesAdmin;
   terminais_conectados: TerminalConectado[];
 }
 
@@ -255,6 +286,7 @@ export type ViewRoute =
   | 'financeiro'
   | 'ocorrencias'
   | 'passagem'
+  | 'achados'
   | 'historico'
   | 'relatorios'
   | 'admin'

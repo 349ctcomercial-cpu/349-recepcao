@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppShell } from './components/AppShell';
 import { AuthScreen } from './components/AuthScreen';
 import { ResetPasswordScreen } from './components/ResetPasswordScreen';
+import { AchadosPerdidosView } from './components/views/AchadosPerdidosView';
 import { AdminView } from './components/views/AdminView';
 import { AuditoriaView } from './components/views/AuditoriaView';
 import { ChecklistView } from './components/views/ChecklistView';
@@ -360,15 +361,19 @@ export default function App() {
       }
     }
 
-    // 2. CRITICA: Turnos encerrados com divergência de caixa
+    const pers = state.personalizacoes;
+    const minCaixaDiff = pers?.valor_minimo_alerta_caixa ?? 0;
+
+    // 2. CRITICA: Turnos encerrados com divergência de caixa relevante
     for (const t of state.turnos) {
-      if (t.status === 'ENCERRADO' && (t.diferenca ?? 0) !== 0) {
+      const dif = t.diferenca ?? 0;
+      if (t.status === 'ENCERRADO' && dif !== 0 && Math.abs(dif) >= minCaixaDiff) {
         const emPass = hasPass(t.id);
         list.push({
           id: `turno-div-${t.id}`,
           severidade: 'CRITICA',
           titulo: `Divergência de caixa no Turno #${t.id}`,
-          resumo: `Diferença de ${formatBRL(t.diferenca ?? 0)} em ${formatDateBR(t.data_operacao)}`,
+          resumo: `Diferença de ${formatBRL(dif)} em ${formatDateBR(t.data_operacao)}`,
           route: emPass ? 'passagem' : 'turno',
           targetTipo: emPass ? 'passagem' : 'turno',
           targetId: t.id,
@@ -445,66 +450,49 @@ export default function App() {
       }
     }
 
-    // 6. ALTA: Participantes que ainda não confirmaram turno fechado
-    for (const [tIdStr, parts] of Object.entries(state.turnos_participantes || {})) {
-      const tId = Number(tIdStr);
-      const t = state.turnos.find((x) => x.id === tId);
-      if (!t || t.status !== 'ENCERRADO') continue;
-      const pendentes = parts.filter((pt) => !pt.confirmado_em);
-      if (pendentes.length > 0) {
-        const emPass = hasPass(tId);
-        list.push({
-          id: `part-pend-${tId}`,
-          severidade: 'ALTA',
-          titulo: `Fechamento sem confirmação no Turno #${tId}`,
-          resumo: `Falta confirmar: ${pendentes.map((pt) => getNome(pt.usuario_id)).join(', ')}`,
-          route: emPass ? 'passagem' : 'turno',
-          targetTipo: emPass ? 'passagem' : 'turno',
-          targetId: tId,
-        });
+    // Optional ATENCAO alerts controlled by Admin Personalizações (OFF by default to keep bell focused)
+    if (pers?.alertar_abertura_diferenca) {
+      for (const t of state.turnos) {
+        if (t.observacoes?.includes('[Abertura com diferença]')) {
+          list.push({
+            id: `turno-ab-div-${t.id}`,
+            severidade: 'ATENCAO',
+            titulo: `Abertura com valor diferente (Turno #${t.id})`,
+            resumo: `${formatDateBR(t.data_operacao)} · Recebido ${formatBRL(t.valor_inicial)}`,
+            route: 'turno',
+            targetTipo: 'turno',
+            targetId: t.id,
+          });
+        }
       }
     }
 
-    // 7. ATENCAO: Turnos com diferença na abertura
-    for (const t of state.turnos) {
-      if (t.observacoes?.includes('[Abertura com diferença]')) {
-        list.push({
-          id: `turno-ab-div-${t.id}`,
-          severidade: 'ATENCAO',
-          titulo: `Abertura com valor diferente (Turno #${t.id})`,
-          resumo: `${formatDateBR(t.data_operacao)} · Recebido ${formatBRL(t.valor_inicial)}`,
-          route: 'turno',
-          targetTipo: 'turno',
-          targetId: t.id,
-        });
+    if (pers?.alertar_checklist_recorrente) {
+      const recentTurnos = state.turnos.slice(0, 5).map((t) => t.id);
+      const recCounts = new Map<number, number>();
+      for (const tId of recentTurnos) {
+        const itens = new Set(
+          state.registros_checklist
+            .filter((r) => r.turno_id === tId && r.status === 'COM_NOVIDADE')
+            .map((r) => r.item_id)
+        );
+        for (const itemId of itens) {
+          recCounts.set(itemId, (recCounts.get(itemId) || 0) + 1);
+        }
       }
-    }
-
-    // 8. ATENCAO: Itens recorrentes no checklist (>= 2 dos últimos 5 turnos)
-    const recentTurnos = state.turnos.slice(0, 5).map((t) => t.id);
-    const recCounts = new Map<number, number>();
-    for (const tId of recentTurnos) {
-      const itens = new Set(
-        state.registros_checklist
-          .filter((r) => r.turno_id === tId && r.status === 'COM_NOVIDADE')
-          .map((r) => r.item_id)
-      );
-      for (const itemId of itens) {
-        recCounts.set(itemId, (recCounts.get(itemId) || 0) + 1);
-      }
-    }
-    for (const [itemId, count] of recCounts.entries()) {
-      if (count >= 2) {
-        const nomeItem = state.itens_checklist.find((i) => i.id === itemId)?.nome || `#${itemId}`;
-        list.push({
-          id: `chk-rec-${itemId}`,
-          severidade: 'ATENCAO',
-          titulo: `Item recorrente: ${nomeItem}`,
-          resumo: `Com novidade em ${count} dos últimos ${recentTurnos.length} turnos`,
-          route: 'checklist',
-          targetTipo: 'checklist',
-          targetId: itemId,
-        });
+      for (const [itemId, count] of recCounts.entries()) {
+        if (count >= 2) {
+          const nomeItem = state.itens_checklist.find((i) => i.id === itemId)?.nome || `#${itemId}`;
+          list.push({
+            id: `chk-rec-${itemId}`,
+            severidade: 'ATENCAO',
+            titulo: `Item recorrente: ${nomeItem}`,
+            resumo: `Com novidade em ${count} dos últimos ${recentTurnos.length} turnos`,
+            route: 'checklist',
+            targetTipo: 'checklist',
+            targetId: itemId,
+          });
+        }
       }
     }
 
@@ -581,6 +569,7 @@ export default function App() {
       openPendingCount={openPendingCount}
       activeShiftLabel={activeShiftLabel}
       notificacoes={notificacoesUrgentes}
+      showAchados={state ? state.personalizacoes?.habilitar_achados_perdidos !== false : true}
       onSelectNotificacao={(n) =>
         handleOpenFocus({ route: n.route, tipo: n.targetTipo, id: n.targetId })
       }
@@ -653,6 +642,15 @@ export default function App() {
               onNotify={notify}
               onNavigate={setRoute}
               focusTarget={focusTarget}
+            />
+          )}
+          {route === 'achados' && (
+            <AchadosPerdidosView
+              state={state}
+              usuario={session.usuario}
+              turnoAtivo={turnoAtivo}
+              onRefresh={refreshState}
+              onNotify={notify}
             />
           )}
           {route === 'historico' && <HistoricoView state={state} />}

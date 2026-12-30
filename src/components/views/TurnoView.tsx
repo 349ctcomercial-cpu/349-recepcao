@@ -55,7 +55,10 @@ export function TurnoView({
 }: TurnoViewProps) {
   const [dataOp, setDataOp] = useState(todayISO());
   const [configId, setConfigId] = useState<number>(state.configuracoes_turnos[0]?.id || 1);
-  const [valorInicial, setValorInicial] = useState('150,00');
+  const [valorInicial, setValorInicial] = useState(() => {
+    const def = state.personalizacoes?.valor_inicial_padrao ?? 15000;
+    return (def / 100).toFixed(2).replace('.', ',');
+  });
   const [recebidoDeIds, setRecebidoDeIds] = useState<number[]>([]);
   const [participantesIds, setParticipantesIds] = useState<number[]>([]);
   const [obsIniciais, setObsIniciais] = useState('');
@@ -1065,6 +1068,12 @@ export function TurnoView({
                   className="w-full px-3 py-2 text-sm rounded-lg border border-[#DFDCEB] dark:border-[#372866] bg-white dark:bg-[#140E2A] focus:outline-none"
                 />
               </div>
+
+              {state.personalizacoes?.lembrete_fechamento && (
+                <div className="p-3 rounded-lg bg-[#EFEAFA] dark:bg-[#241A47] border border-[#CFC7EB] dark:border-[#413075] text-xs text-[#2A1C54] dark:text-[#E4FE43]">
+                  <strong>Lembrete ao fechar:</strong> {state.personalizacoes.lembrete_fechamento}
+                </div>
+              )}
 
               <button
                 type="button"

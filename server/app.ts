@@ -784,6 +784,8 @@ export function createApiApp(options?: {
         passagens_interacoes: parseJsonObject<InteracaoPassagemRecord[]>(
           configSistema.passagens_interacoes
         ),
+        achados_perdidos: parseAchadosConfig(configSistema.achados_perdidos),
+        personalizacoes: parsePersonalizacoesConfig(configSistema.personalizacoes_admin),
         terminais_conectados: getTerminals(),
       });
     } catch (err) {
@@ -806,6 +808,106 @@ export function createApiApp(options?: {
     texto: string;
     criado_em: string;
   };
+
+  type ItemAchadoPerdidoRecord = {
+    id: number;
+    titulo: string;
+    descricao: string;
+    local_encontrado: string;
+    provavel_dono: string;
+    data_perdido: string;
+    turno_id: number | null;
+    foto_caminho: string | null;
+    status: 'PERDIDO' | 'DEVOLVIDO';
+    registrado_por: number;
+    registrado_em: string;
+    encontrado_em: string | null;
+    encontrado_por: number | null;
+    entregue_para: string | null;
+  };
+
+  type PersonalizacoesAdminRecord = {
+    valor_inicial_padrao: number;
+    mensagem_boas_vindas: string;
+    lembrete_fechamento: string;
+    habilitar_achados_perdidos: boolean;
+    permitir_comentarios_passagem: boolean;
+    aviso_checklist_antes_fechar: boolean;
+    alertar_abertura_diferenca: boolean;
+    alertar_checklist_recorrente: boolean;
+    valor_minimo_alerta_caixa: number;
+  };
+
+  const DEFAULT_PERSONALIZACOES: PersonalizacoesAdminRecord = {
+    valor_inicial_padrao: 15000,
+    mensagem_boas_vindas: '',
+    lembrete_fechamento: '',
+    habilitar_achados_perdidos: true,
+    permitir_comentarios_passagem: true,
+    aviso_checklist_antes_fechar: true,
+    alertar_abertura_diferenca: false,
+    alertar_checklist_recorrente: false,
+    valor_minimo_alerta_caixa: 0,
+  };
+
+  const parseAchadosConfig = (raw?: string): ItemAchadoPerdidoRecord[] => {
+    if (!raw) return [];
+    try {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) return parsed as ItemAchadoPerdidoRecord[];
+    } catch {
+      // ignore malformed JSON
+    }
+    return [];
+  };
+
+  const parsePersonalizacoesConfig = (raw?: string): PersonalizacoesAdminRecord => {
+    if (!raw) return { ...DEFAULT_PERSONALIZACOES };
+    try {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        return {
+          ...DEFAULT_PERSONALIZACOES,
+          ...(parsed as Partial<PersonalizacoesAdminRecord>),
+        };
+      }
+    } catch {
+      // ignore malformed JSON
+    }
+    return { ...DEFAULT_PERSONALIZACOES };
+  };
+
+  async function loadAchadosList(
+    sb: ReturnType<typeof getSupabaseAdmin>
+  ): Promise<ItemAchadoPerdidoRecord[]> {
+    const { data: row } = await sb
+      .from('configuracoes_sistema')
+      .select('valor')
+      .eq('chave', 'achados_perdidos')
+      .maybeSingle();
+    return parseAchadosConfig(row?.valor);
+  }
+
+  async function saveAchadosList(
+    sb: ReturnType<typeof getSupabaseAdmin>,
+    list: ItemAchadoPerdidoRecord[]
+  ) {
+    const { error } = await sb
+      .from('configuracoes_sistema')
+      .upsert({ chave: 'achados_perdidos', valor: JSON.stringify(list) });
+    if (error) throw mapPgError(error, 'Erro ao salvar achados e perdidos');
+  }
+
+  async function loadPersonalizacoes(
+    sb: ReturnType<typeof getSupabaseAdmin>
+  ): Promise<PersonalizacoesAdminRecord> {
+    const { data: row } = await sb
+      .from('configuracoes_sistema')
+      .select('valor')
+      .eq('chave', 'personalizacoes_admin')
+      .maybeSingle();
+    return parsePersonalizacoesConfig(row?.valor);
+  }
 
   async function loadJsonMap<T>(
     sb: ReturnType<typeof getSupabaseAdmin>,
@@ -1611,13 +1713,197 @@ export function createApiApp(options?: {
         return;
       }
       const { data: rec } = await sb.from('anexos').select('mime, nome').eq('caminho', safeName).maybeSingle();
-      if (rec?.mime) res.setHeader('Content-Type', rec.mime);
-      res.setHeader('Content-Disposition', `attachment; filename="${rec?.nome || safeName}"`);
+      const ext = path.extname(safeName).toLowerCase();
+      const fallbackMime =
+        ext === '.png'
+          ? 'image/png'
+          : ext === '.webp'
+            ? 'image/webp'
+            : ext === '.pdf'
+              ? 'application/pdf'
+              : ext === '.jpg' || ext === '.jpeg'
+                ? 'image/jpeg'
+                : 'application/octet-stream';
+      const contentType = rec?.mime || fallbackMime;
+      res.setHeader('Content-Type', contentType);
+      const isInline = req.query.inline === '1' && contentType.startsWith('image/');
+      res.setHeader(
+        'Content-Disposition',
+        `${isInline ? 'inline' : 'attachment'}; filename="${rec?.nome || safeName}"`
+      );
       res.send(Buffer.from(await blob.arrayBuffer()));
     } catch (err) {
       handleError(res, err);
     }
   });
+
+  app.post('/api/achados-perdidos', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const schema = z.object({
+        titulo: z.string().trim().min(2, 'Informe o nome ou título do objeto.').max(120),
+        descricao: z.string().trim().max(1500).optional().default(''),
+        local_encontrado: z.string().trim().max(150).optional().default(''),
+        provavel_dono: z.string().trim().max(150).optional().default(''),
+        data_perdido: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Data inválida.'),
+        turno_id: z.number().int().positive().nullable().optional(),
+        foto: z
+          .object({
+            mime: z.enum(['image/png', 'image/jpeg', 'image/webp']),
+            base64: z.string().min(10),
+          })
+          .nullable()
+          .optional(),
+      });
+      const data = schema.parse(req.body);
+      const { usuario, terminal } = req.auth!;
+      const sb = getSupabaseAdmin();
+
+      let fotoCaminho: string | null = null;
+      if (data.foto) {
+        const cleaned = data.foto.base64.includes(',')
+          ? data.foto.base64.split(',').pop() || ''
+          : data.foto.base64;
+        const buffer = Buffer.from(cleaned, 'base64');
+        if (buffer.length > MAX_UPLOAD_BYTES) {
+          throw new Error('BAD_REQUEST: A foto deve ter no máximo 5 MB.');
+        }
+        const ext =
+          data.foto.mime === 'image/png'
+            ? '.png'
+            : data.foto.mime === 'image/webp'
+              ? '.webp'
+              : '.jpg';
+        const storedName = `achado_${Date.now()}_${crypto.randomBytes(5).toString('hex')}${ext}`;
+        const { error: upErr } = await sb.storage
+          .from(STORAGE_BUCKET)
+          .upload(storedName, buffer, { contentType: data.foto.mime, upsert: false });
+        if (upErr) throw new Error(`Erro ao enviar foto: ${upErr.message}`);
+        fotoCaminho = storedName;
+      }
+
+      const list = await loadAchadosList(sb);
+      const nextId = list.reduce((max, item) => Math.max(max, item.id), 0) + 1;
+      const novo: ItemAchadoPerdidoRecord = {
+        id: nextId,
+        titulo: data.titulo,
+        descricao: data.descricao,
+        local_encontrado: data.local_encontrado,
+        provavel_dono: data.provavel_dono,
+        data_perdido: data.data_perdido,
+        turno_id: data.turno_id ?? null,
+        foto_caminho: fotoCaminho,
+        status: 'PERDIDO',
+        registrado_por: usuario.id,
+        registrado_em: new Date().toISOString(),
+        encontrado_em: null,
+        encontrado_por: null,
+        entregue_para: null,
+      };
+      await saveAchadosList(sb, [novo, ...list]);
+
+      await appendAudit({
+        tabela: 'configuracoes_sistema',
+        operacao: 'REGISTRAR_ACHADO_PERDIDO',
+        anterior: null,
+        novo: { id: novo.id, titulo: novo.titulo, turno_id: novo.turno_id },
+        usuario_id: usuario.id,
+        usuario_login: usuario.login,
+        terminal,
+      });
+
+      await broadcastSync('achados:criado', { id: novo.id });
+      res.status(201).json(novo);
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  app.post('/api/achados-perdidos/:id/devolver', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const id = Number(req.params.id);
+      if (!Number.isInteger(id) || id <= 0) {
+        throw new Error('BAD_REQUEST: ID inválido.');
+      }
+      const schema = z.object({
+        entregue_para: z.string().trim().max(150).optional().default(''),
+      });
+      const data = schema.parse(req.body || {});
+      const { usuario, terminal } = req.auth!;
+      const sb = getSupabaseAdmin();
+
+      const list = await loadAchadosList(sb);
+      const idx = list.findIndex((it) => it.id === id);
+      if (idx === -1) throw new Error('NOT_FOUND: Objeto não encontrado.');
+      const updated: ItemAchadoPerdidoRecord = {
+        ...list[idx],
+        status: 'DEVOLVIDO',
+        encontrado_em: new Date().toISOString(),
+        encontrado_por: usuario.id,
+        entregue_para: data.entregue_para || null,
+      };
+      const next = [...list];
+      next[idx] = updated;
+      await saveAchadosList(sb, next);
+
+      await appendAudit({
+        tabela: 'configuracoes_sistema',
+        operacao: 'DEVOLVER_ACHADO_PERDIDO',
+        anterior: { id, status: list[idx].status },
+        novo: { id, status: 'DEVOLVIDO', entregue_para: updated.entregue_para },
+        usuario_id: usuario.id,
+        usuario_login: usuario.login,
+        terminal,
+      });
+
+      await broadcastSync('achados:devolvido', { id });
+      res.json(updated);
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  app.delete(
+    '/api/admin/achados-perdidos/:id',
+    requireAuth,
+    requireRole('ADMINISTRADOR'),
+    async (req: AuthRequest, res) => {
+      try {
+        const id = Number(req.params.id);
+        if (!Number.isInteger(id) || id <= 0) {
+          throw new Error('BAD_REQUEST: ID inválido.');
+        }
+        const sb = getSupabaseAdmin();
+        const list = await loadAchadosList(sb);
+        const removed = list.find((it) => it.id === id);
+        if (!removed) throw new Error('NOT_FOUND: Objeto não encontrado.');
+
+        const next = list.filter((it) => it.id !== id);
+        await saveAchadosList(sb, next);
+
+        if (removed.foto_caminho) {
+          await sb.storage
+            .from(STORAGE_BUCKET)
+            .remove([removed.foto_caminho])
+            .catch(() => undefined);
+        }
+
+        await appendAudit({
+          tabela: 'configuracoes_sistema',
+          operacao: 'EXCLUIR_ACHADO_PERDIDO_ADMIN',
+          anterior: { id: removed.id, titulo: removed.titulo },
+          novo: null,
+          usuario_id: req.auth!.usuario.id,
+          usuario_login: req.auth!.usuario.login,
+          terminal: req.auth!.terminal,
+        });
+
+        await broadcastSync('achados:excluido', { id });
+        res.json({ ok: true, id });
+      } catch (err) {
+        handleError(res, err);
+      }
+    }
+  );
 
   app.post('/api/passagens/:turnoId/confirmar', requireAuth, async (req: AuthRequest, res) => {
     try {
@@ -2556,6 +2842,119 @@ export function createApiApp(options?: {
     }
   });
 
+  app.patch('/api/admin/config-turnos/:id', requireAuth, requireRole('ADMINISTRADOR'), async (req: AuthRequest, res) => {
+    try {
+      const id = Number(req.params.id);
+      if (!Number.isInteger(id) || id <= 0) {
+        throw new Error('BAD_REQUEST: ID de turno inválido.');
+      }
+      const schema = z.object({
+        nome: z.string().trim().min(2).max(80),
+        entrada: z.string().regex(/^\d{2}:\d{2}$/),
+        saida: z.string().regex(/^\d{2}:\d{2}$/),
+      });
+      const data = schema.parse(req.body);
+      const sb = getSupabaseAdmin();
+      const { data: rec, error } = await sb
+        .from('configuracoes_turnos')
+        .update(data)
+        .eq('id', id)
+        .select('*')
+        .single();
+      if (error) throw mapPgError(error, 'Erro ao atualizar horário do turno');
+
+      await appendAudit({
+        tabela: 'configuracoes_turnos',
+        operacao: 'EDITAR_HORARIO_TURNO',
+        anterior: { id },
+        novo: rec as Record<string, unknown>,
+        usuario_id: req.auth!.usuario.id,
+        usuario_login: req.auth!.usuario.login,
+        terminal: req.auth!.terminal,
+      });
+
+      await broadcastSync('admin:config-turnos');
+      res.json(rec);
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  app.delete('/api/admin/config-turnos/:id', requireAuth, requireRole('ADMINISTRADOR'), async (req: AuthRequest, res) => {
+    try {
+      const id = Number(req.params.id);
+      if (!Number.isInteger(id) || id <= 0) {
+        throw new Error('BAD_REQUEST: ID de turno inválido.');
+      }
+      const sb = getSupabaseAdmin();
+      const { count } = await sb
+        .from('turnos')
+        .select('id', { count: 'exact', head: true })
+        .eq('configuracao_id', id);
+      if ((count || 0) > 0) {
+        throw new Error(
+          `CONFLICT: Este horário já foi usado em ${count} turno(s). Você pode editar o nome e os horários dele ou excluir os turnos vinculados antes.`
+        );
+      }
+      const { error } = await sb.from('configuracoes_turnos').delete().eq('id', id);
+      if (error) throw mapPgError(error, 'Erro ao excluir horário de turno');
+
+      await appendAudit({
+        tabela: 'configuracoes_turnos',
+        operacao: 'EXCLUIR_HORARIO_TURNO',
+        anterior: { id },
+        novo: null,
+        usuario_id: req.auth!.usuario.id,
+        usuario_login: req.auth!.usuario.login,
+        terminal: req.auth!.terminal,
+      });
+
+      await broadcastSync('admin:config-turnos');
+      res.json({ ok: true, id });
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
+  app.patch('/api/admin/personalizacoes', requireAuth, requireRole('ADMINISTRADOR'), async (req: AuthRequest, res) => {
+    try {
+      const schema = z.object({
+        valor_inicial_padrao: z.number().int().min(0).max(100_000_000).optional(),
+        mensagem_boas_vindas: z.string().trim().max(400).optional(),
+        lembrete_fechamento: z.string().trim().max(400).optional(),
+        habilitar_achados_perdidos: z.boolean().optional(),
+        permitir_comentarios_passagem: z.boolean().optional(),
+        aviso_checklist_antes_fechar: z.boolean().optional(),
+        alertar_abertura_diferenca: z.boolean().optional(),
+        alertar_checklist_recorrente: z.boolean().optional(),
+        valor_minimo_alerta_caixa: z.number().int().min(0).max(100_000_000).optional(),
+      });
+      const patch = schema.parse(req.body || {});
+      const sb = getSupabaseAdmin();
+      const atual = await loadPersonalizacoes(sb);
+      const next: PersonalizacoesAdminRecord = { ...atual, ...patch };
+      const { error } = await sb
+        .from('configuracoes_sistema')
+        .upsert({ chave: 'personalizacoes_admin', valor: JSON.stringify(next) });
+      if (error) throw mapPgError(error, 'Erro ao salvar personalizações');
+
+      await appendAudit({
+        tabela: 'configuracoes_sistema',
+        operacao: 'ATUALIZAR_PERSONALIZACOES',
+        anterior: atual as unknown as Record<string, unknown>,
+        novo: next as unknown as Record<string, unknown>,
+        usuario_id: req.auth!.usuario.id,
+        usuario_login: req.auth!.usuario.login,
+        terminal: req.auth!.terminal,
+      });
+
+      await broadcastSync('admin:personalizacoes');
+      res.json({ ok: true, personalizacoes: next });
+    } catch (err) {
+      handleError(res, err);
+    }
+  });
+
   app.post('/api/admin/itens-checklist', requireAuth, requireRole('ADMINISTRADOR'), async (req: AuthRequest, res) => {
     try {
       const schema = z.object({
@@ -2782,6 +3181,14 @@ export function createApiApp(options?: {
         // best-effort lookup
       }
 
+      let achadoPaths: string[] = [];
+      try {
+        const achados = await loadAchadosList(sb);
+        achadoPaths = achados.map((a) => a.foto_caminho).filter((x): x is string => Boolean(x));
+      } catch {
+        // best-effort lookup
+      }
+
       const rpcRes = await sb.rpc('admin_limpar_todos_registros');
       if (rpcRes.error) {
         if (!isMissingRpc(rpcRes.error)) {
@@ -2800,7 +3207,8 @@ export function createApiApp(options?: {
           'auditoria',
         ];
         for (const tbl of deleteOrder) {
-          const { error: delErr } = await sb.from(tbl).delete().neq('id', -1);
+          const pkCol = tbl === 'vendas_planos' ? 'movimentacao_id' : 'id';
+          const { error: delErr } = await sb.from(tbl).delete().neq(pkCol, -1);
           if (delErr) {
             if (isProtectedTriggerErr(delErr)) {
               throw new Error(
@@ -2816,10 +3224,15 @@ export function createApiApp(options?: {
         await sb
           .from('configuracoes_sistema')
           .delete()
-          .in('chave', ['turnos_participantes', 'turnos_recebido_de', 'passagens_interacoes']);
+          .in('chave', [
+            'turnos_participantes',
+            'turnos_recebido_de',
+            'passagens_interacoes',
+            'achados_perdidos',
+          ]);
       }
 
-      const allFiles = [...anexoPaths, ...backupPaths];
+      const allFiles = [...anexoPaths, ...backupPaths, ...achadoPaths];
       if (allFiles.length > 0) {
         await sb.storage.from(STORAGE_BUCKET).remove(allFiles).catch(() => undefined);
       }

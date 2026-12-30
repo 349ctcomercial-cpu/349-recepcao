@@ -10,6 +10,7 @@ import {
   LogOut,
   Menu,
   Moon,
+  PackageSearch,
   Settings,
   ShieldAlert,
   Sun,
@@ -38,6 +39,7 @@ interface AppShellProps {
   activeShiftLabel: string | null;
   notificacoes?: NotificacaoUrgente[];
   onSelectNotificacao?: (n: NotificacaoUrgente) => void;
+  showAchados?: boolean;
   children: React.ReactNode;
 }
 
@@ -54,6 +56,7 @@ const NAV_ITEMS: Array<{
   { id: 'ocorrencias', label: 'Ocorrências', icon: AlertTriangle },
   { id: 'passagem', label: 'Passagem de serviço', icon: ArrowLeftRight },
   { id: 'historico', label: 'Histórico e pesquisa', icon: History },
+  { id: 'achados', label: 'Achados e perdidos', icon: PackageSearch },
   { id: 'relatorios', label: 'Relatórios', icon: FileBarChart2 },
   {
     id: 'auditoria',
@@ -81,6 +84,7 @@ const ROUTE_TITLES: Record<ViewRoute, string> = {
   financeiro: 'Controle financeiro',
   ocorrencias: 'Registro de ocorrências',
   passagem: 'Passagem de serviço',
+  achados: 'Achados e perdidos',
   historico: 'Histórico e pesquisa',
   relatorios: 'Relatórios e documentos',
   auditoria: 'Histórico de atividades',
@@ -103,6 +107,7 @@ export function AppShell({
   activeShiftLabel,
   notificacoes = [],
   onSelectNotificacao,
+  showAchados = true,
   children,
 }: AppShellProps) {
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -124,7 +129,9 @@ export function AppShell({
   const criticasCount = notificacoes.filter((n) => n.severidade === 'CRITICA').length;
 
   const visibleNav = NAV_ITEMS.filter(
-    (item) => !item.roles || item.roles.includes(usuario.perfil)
+    (item) =>
+      (!item.roles || item.roles.includes(usuario.perfil)) &&
+      (item.id !== 'achados' || showAchados)
   );
 
   const navContent = (

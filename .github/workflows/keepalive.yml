@@ -10,15 +10,11 @@ jobs:
   ping:
     runs-on: ubuntu-latest
     env:
-      APP_URL: ${{ secrets.APP_URL }}
+      APP_URL: ${{ secrets.APP_URL || 'https://349-recepcao.vercel.app' }}
     steps:
       - name: Ping application and database
-        if: env.APP_URL != ''
         run: |
           TARGET="${APP_URL%/}/api/ping"
           echo "Checking $TARGET"
           curl -fsSL --retry 2 --max-time 20 "$TARGET"
           echo ""
-      - name: Skip when APP_URL secret is not configured
-        if: env.APP_URL == ''
-        run: echo "Configure o secret APP_URL nas configuracoes do repositorio para ativar o ping automatico."

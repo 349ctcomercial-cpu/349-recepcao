@@ -30,29 +30,29 @@ DECLARE
 BEGIN
   PERFORM set_config('app.admin_override', 'true', true);
 
-  DELETE FROM anexos;
-  DELETE FROM ocorrencias;
+  DELETE FROM anexos WHERE id >= 0;
+  DELETE FROM ocorrencias WHERE id >= 0;
   GET DIAGNOSTICS v_ocs = ROW_COUNT;
 
-  DELETE FROM vendas_planos;
-  DELETE FROM movimentacoes_financeiras;
+  DELETE FROM vendas_planos WHERE movimentacao_id >= 0;
+  DELETE FROM movimentacoes_financeiras WHERE id >= 0;
   GET DIAGNOSTICS v_movs = ROW_COUNT;
 
-  DELETE FROM registros_checklist;
+  DELETE FROM registros_checklist WHERE id >= 0;
   GET DIAGNOSTICS v_checks = ROW_COUNT;
 
-  DELETE FROM pendencias;
+  DELETE FROM pendencias WHERE id >= 0;
   GET DIAGNOSTICS v_pends = ROW_COUNT;
 
-  DELETE FROM passagens_servico;
+  DELETE FROM passagens_servico WHERE id >= 0;
   GET DIAGNOSTICS v_passagens = ROW_COUNT;
 
-  DELETE FROM turnos;
+  DELETE FROM turnos WHERE id >= 0;
   GET DIAGNOSTICS v_turnos = ROW_COUNT;
 
-  DELETE FROM backups;
+  DELETE FROM backups WHERE id >= 0;
 
-  DELETE FROM auditoria;
+  DELETE FROM auditoria WHERE id >= 0;
   GET DIAGNOSTICS v_aud = ROW_COUNT;
 
   DELETE FROM configuracoes_sistema WHERE chave = 'turnos_participantes';

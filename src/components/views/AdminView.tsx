@@ -4,12 +4,16 @@ import {
   ArrowRight,
   Clock,
   Mail,
+  Pencil,
   Plus,
+  Save,
+  SlidersHorizontal,
   Trash2,
   Users,
   Wallet,
+  X,
 } from 'lucide-react';
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { apiRequest } from '../../lib/api';
 import {
   formatBRL,
@@ -57,6 +61,13 @@ export function AdminView({
   const [novoTurnoNome, setNovoTurnoNome] = useState('');
   const [novoTurnoEntrada, setNovoTurnoEntrada] = useState('06:00');
   const [novoTurnoSaida, setNovoTurnoSaida] = useState('14:00');
+  const [editingTurnoCfgId, setEditingTurnoCfgId] = useState<number | null>(null);
+  const [editCfgNome, setEditCfgNome] = useState('');
+  const [editCfgEntrada, setEditCfgEntrada] = useState('06:00');
+  const [editCfgSaida, setEditCfgSaida] = useState('14:00');
+  const [savingCfgId, setSavingCfgId] = useState<number | null>(null);
+  const [confirmDeleteCfgId, setConfirmDeleteCfgId] = useState<number | null>(null);
+  const [deletingCfgId, setDeletingCfgId] = useState<number | null>(null);
   const [novoItemNome, setNovoItemNome] = useState('');
   const [confirmDeleteItemId, setConfirmDeleteItemId] = useState<number | null>(null);
   const [deletingItemId, setDeletingItemId] = useState<number | null>(null);
@@ -71,6 +82,59 @@ export function AdminView({
   // Academy name
   const [estabelecimento, setEstabelecimento] = useState(state.estabelecimento);
   const [savingName, setSavingName] = useState(false);
+
+  // Discreet customizations panel
+  const formatCentavosInput = (centavos: number | undefined) => {
+    const val = (centavos ?? 0) / 100;
+    return val.toFixed(2).replace('.', ',');
+  };
+  const [persOpen, setPersOpen] = useState(false);
+  const [savingPers, setSavingPers] = useState(false);
+  const [persValorInicial, setPersValorInicial] = useState(
+    formatCentavosInput(state.personalizacoes?.valor_inicial_padrao)
+  );
+  const [persValorMinAlerta, setPersValorMinAlerta] = useState(
+    formatCentavosInput(state.personalizacoes?.valor_minimo_alerta_caixa)
+  );
+  const [persMensagemBoasVindas, setPersMensagemBoasVindas] = useState(
+    state.personalizacoes?.mensagem_boas_vindas ?? ''
+  );
+  const [persLembreteFechamento, setPersLembreteFechamento] = useState(
+    state.personalizacoes?.lembrete_fechamento ?? ''
+  );
+  const [persAchados, setPersAchados] = useState(
+    state.personalizacoes?.habilitar_achados_perdidos ?? true
+  );
+  const [persComentarios, setPersComentarios] = useState(
+    state.personalizacoes?.permitir_comentarios_passagem ?? true
+  );
+  const [persAvisoChecklist, setPersAvisoChecklist] = useState(
+    state.personalizacoes?.aviso_checklist_antes_fechar ?? true
+  );
+  const [persAlertarAbertura, setPersAlertarAbertura] = useState(
+    state.personalizacoes?.alertar_abertura_diferenca ?? false
+  );
+  const [persAlertarRecorrente, setPersAlertarRecorrente] = useState(
+    state.personalizacoes?.alertar_checklist_recorrente ?? false
+  );
+
+  useEffect(() => {
+    setEstabelecimento(state.estabelecimento);
+  }, [state.estabelecimento]);
+
+  useEffect(() => {
+    const p = state.personalizacoes;
+    if (!p) return;
+    setPersValorInicial(formatCentavosInput(p.valor_inicial_padrao));
+    setPersValorMinAlerta(formatCentavosInput(p.valor_minimo_alerta_caixa));
+    setPersMensagemBoasVindas(p.mensagem_boas_vindas ?? '');
+    setPersLembreteFechamento(p.lembrete_fechamento ?? '');
+    setPersAchados(p.habilitar_achados_perdidos);
+    setPersComentarios(p.permitir_comentarios_passagem);
+    setPersAvisoChecklist(p.aviso_checklist_antes_fechar);
+    setPersAlertarAbertura(p.alertar_abertura_diferenca);
+    setPersAlertarRecorrente(p.alertar_checklist_recorrente);
+  }, [state.personalizacoes]);
 
   // Wipe all records modal
   const [wipeModalOpen, setWipeModalOpen] = useState(false);
@@ -225,6 +289,57 @@ export function AdminView({
     }
   }
 
+  function startEditTurnoCfg(cfg: { id: number; nome: string; entrada: string; saida: string }) {
+    setConfirmDeleteCfgId(null);
+    setEditingTurnoCfgId(cfg.id);
+    setEditCfgNome(cfg.nome);
+    setEditCfgEntrada(cfg.entrada);
+    setEditCfgSaida(cfg.saida);
+  }
+
+  async function handleSaveEditTurnoCfg(e: React.FormEvent) {
+    e.preventDefault();
+    if (!editingTurnoCfgId) return;
+    const nomeTrim = editCfgNome.trim();
+    if (nomeTrim.length < 2) {
+      onNotify('Informe um nome com pelo menos 2 letras.', 'err');
+      return;
+    }
+    setSavingCfgId(editingTurnoCfgId);
+    try {
+      await apiRequest(`/api/admin/config-turnos/${editingTurnoCfgId}`, {
+        method: 'PATCH',
+        body: {
+          nome: nomeTrim,
+          entrada: editCfgEntrada,
+          saida: editCfgSaida,
+        },
+      });
+      setEditingTurnoCfgId(null);
+      await onRefresh();
+      onNotify('Horário de turno atualizado.', 'ok');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Erro ao atualizar horário de turno.', 'err');
+    } finally {
+      setSavingCfgId(null);
+    }
+  }
+
+  async function handleDeleteTurnoCfg(id: number, nomeCfg: string) {
+    setDeletingCfgId(id);
+    try {
+      await apiRequest(`/api/admin/config-turnos/${id}`, { method: 'DELETE' });
+      setConfirmDeleteCfgId(null);
+      if (editingTurnoCfgId === id) setEditingTurnoCfgId(null);
+      await onRefresh();
+      onNotify(`Horário "${nomeCfg}" excluído.`, 'ok');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Erro ao excluir horário de turno.', 'err');
+    } finally {
+      setDeletingCfgId(null);
+    }
+  }
+
   async function handleAddChecklistItem(e: React.FormEvent) {
     e.preventDefault();
     try {
@@ -329,6 +444,45 @@ export function AdminView({
       onNotify(err instanceof Error ? err.message : 'Erro ao salvar nome.', 'err');
     } finally {
       setSavingName(false);
+    }
+  }
+
+  async function handleSavePersonalizacoes(e: React.FormEvent) {
+    e.preventDefault();
+    const valorInicial = persValorInicial.trim() ? parseBRLToCentavos(persValorInicial) : 0;
+    if (valorInicial === null || valorInicial < 0) {
+      onNotify('Informe um valor inicial padrão válido (ex.: 200,00).', 'err');
+      return;
+    }
+    const valorMinAlerta = persValorMinAlerta.trim()
+      ? parseBRLToCentavos(persValorMinAlerta)
+      : 0;
+    if (valorMinAlerta === null || valorMinAlerta < 0) {
+      onNotify('Informe um valor mínimo de alerta válido (ex.: 20,00 ou 0,00).', 'err');
+      return;
+    }
+    setSavingPers(true);
+    try {
+      await apiRequest('/api/admin/personalizacoes', {
+        method: 'PATCH',
+        body: {
+          valor_inicial_padrao: valorInicial,
+          valor_minimo_alerta_caixa: valorMinAlerta,
+          mensagem_boas_vindas: persMensagemBoasVindas.trim(),
+          lembrete_fechamento: persLembreteFechamento.trim(),
+          habilitar_achados_perdidos: persAchados,
+          permitir_comentarios_passagem: persComentarios,
+          aviso_checklist_antes_fechar: persAvisoChecklist,
+          alertar_abertura_diferenca: persAlertarAbertura,
+          alertar_checklist_recorrente: persAlertarRecorrente,
+        },
+      });
+      await onRefresh();
+      onNotify('Personalizações salvas com sucesso.', 'ok');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Erro ao salvar personalizações.', 'err');
+    } finally {
+      setSavingPers(false);
     }
   }
 
@@ -874,10 +1028,16 @@ export function AdminView({
       {/* Shifts Config & Checklist Items */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <section className="bg-white dark:bg-[#1B1336] border border-[#E4E1F0] dark:border-[#2F2357] rounded-xl p-6 space-y-4">
-          <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
-            5. Horários de turnos
-          </h3>
-          <form onSubmit={handleAddTurnoConfig} className="grid grid-cols-3 gap-2">
+          <div>
+            <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
+              5. Horários de turnos
+            </h3>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+              Adicione, edite o nome e os horários ou exclua modelos que ainda não têm turnos
+              lançados.
+            </p>
+          </div>
+          <form onSubmit={handleAddTurnoConfig} className="grid grid-cols-1 sm:grid-cols-3 gap-2">
             <input
               type="text"
               required
@@ -908,14 +1068,137 @@ export function AdminView({
             </button>
           </form>
           <div className="divide-y divide-[#EEEBF6] dark:divide-[#281E4A] text-xs">
-            {state.configuracoes_turnos.map((c) => (
-              <div key={c.id} className="py-2 flex justify-between">
-                <span className="font-medium">{c.nome}</span>
-                <span className="font-mono text-slate-500">
-                  {c.entrada} – {c.saida}
-                </span>
-              </div>
-            ))}
+            {state.configuracoes_turnos.map((c) => {
+              const isEditing = editingTurnoCfgId === c.id;
+              const isConfirmingDel = confirmDeleteCfgId === c.id;
+              const turnosVinculados = state.turnos.filter((t) => t.configuracao_id === c.id).length;
+
+              if (isEditing) {
+                return (
+                  <form
+                    key={c.id}
+                    onSubmit={handleSaveEditTurnoCfg}
+                    className="py-2.5 flex flex-col gap-2 bg-[#F7F5FC] dark:bg-[#140E2A] -mx-2 px-2 rounded-lg"
+                  >
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <input
+                        type="text"
+                        required
+                        minLength={2}
+                        value={editCfgNome}
+                        onChange={(e) => setEditCfgNome(e.target.value)}
+                        placeholder="Nome do turno"
+                        className="px-2.5 py-1.5 text-xs rounded-md border border-[#DFDCEB] dark:border-[#372866] bg-white dark:bg-[#1B1336]"
+                      />
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          type="time"
+                          required
+                          value={editCfgEntrada}
+                          onChange={(e) => setEditCfgEntrada(e.target.value)}
+                          className="w-full px-2 py-1.5 text-xs rounded-md border border-[#DFDCEB] dark:border-[#372866] bg-white dark:bg-[#1B1336]"
+                        />
+                        <span className="text-slate-400">–</span>
+                        <input
+                          type="time"
+                          required
+                          value={editCfgSaida}
+                          onChange={(e) => setEditCfgSaida(e.target.value)}
+                          className="w-full px-2 py-1.5 text-xs rounded-md border border-[#DFDCEB] dark:border-[#372866] bg-white dark:bg-[#1B1336]"
+                        />
+                      </div>
+                    </div>
+                    <div className="flex items-center justify-end gap-2">
+                      <button
+                        type="submit"
+                        disabled={savingCfgId === c.id}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold rounded-md bg-[#362569] hover:bg-[#2A1C54] dark:bg-[#E4FE43] dark:hover:bg-[#d5f132] text-white dark:text-[#1D123D] disabled:opacity-50 cursor-pointer"
+                      >
+                        <Save className="w-3 h-3" />
+                        <span>{savingCfgId === c.id ? 'Salvando...' : 'Salvar'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setEditingTurnoCfgId(null)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] rounded-md border border-[#DFDCEB] dark:border-[#372866] cursor-pointer"
+                      >
+                        <X className="w-3 h-3" />
+                        <span>Cancelar</span>
+                      </button>
+                    </div>
+                  </form>
+                );
+              }
+
+              return (
+                <div key={c.id} className="py-2.5 flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="font-medium truncate">{c.nome}</div>
+                    <div className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                      {c.entrada} – {c.saida}
+                      {turnosVinculados > 0 && (
+                        <span className="font-sans ml-2 text-slate-400">
+                          · {turnosVinculados} turno(s) registrado(s)
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2.5 shrink-0">
+                    {isConfirmingDel ? (
+                      <>
+                        <button
+                          type="button"
+                          disabled={deletingCfgId === c.id}
+                          onClick={() => void handleDeleteTurnoCfg(c.id, c.nome)}
+                          className="px-2 py-0.5 text-[11px] font-semibold rounded bg-red-700 hover:bg-red-800 text-white disabled:opacity-50 cursor-pointer"
+                        >
+                          {deletingCfgId === c.id ? '...' : 'Confirmar'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteCfgId(null)}
+                          className="px-2 py-0.5 text-[11px] rounded border border-[#DFDCEB] dark:border-[#372866] cursor-pointer"
+                        >
+                          Cancelar
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => startEditTurnoCfg(c)}
+                          className="inline-flex items-center gap-1 text-[#4E3596] dark:text-[#E4FE43] hover:underline cursor-pointer"
+                        >
+                          <Pencil className="w-3 h-3" />
+                          <span>Editar</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (turnosVinculados > 0) {
+                              onNotify(
+                                `Este horário já foi usado em ${turnosVinculados} turno(s). Você pode editá-lo ou excluir os turnos vinculados antes.`,
+                                'err'
+                              );
+                              return;
+                            }
+                            setConfirmDeleteCfgId(c.id);
+                          }}
+                          className={`inline-flex items-center gap-1 hover:underline cursor-pointer ${
+                            turnosVinculados > 0
+                              ? 'text-slate-400 dark:text-slate-500'
+                              : 'text-red-700 dark:text-red-400'
+                          }`}
+                        >
+                          <Trash2 className="w-3 h-3" />
+                          <span>Excluir</span>
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
           </div>
         </section>
 
@@ -1012,6 +1295,181 @@ export function AdminView({
             {savingName ? 'Salvando...' : 'Salvar nome'}
           </button>
         </form>
+      </section>
+
+      {/* Discreet / Hidden Customizations Panel */}
+      <section>
+        <div className="flex justify-end">
+          <button
+            type="button"
+            onClick={() => setPersOpen((v) => !v)}
+            className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-400 hover:text-[#4E3596] dark:text-slate-500 dark:hover:text-[#E4FE43] transition-colors cursor-pointer"
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5" />
+            <span>
+              {persOpen ? 'Ocultar opções de personalização' : 'Mais opções de personalização'}
+            </span>
+          </button>
+        </div>
+
+        {persOpen && (
+          <form
+            onSubmit={handleSavePersonalizacoes}
+            className="mt-3 bg-white dark:bg-[#1B1336] border border-[#E4E1F0] dark:border-[#2F2357] rounded-xl p-6 space-y-5"
+          >
+            <div>
+              <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
+                Personalizações do dia a dia
+              </h3>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                Ajuste como o sistema se comporta para a equipe sem precisar mexer em nada técnico.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-200 mb-1">
+                  Valor inicial padrão do caixa (R$)
+                </label>
+                <input
+                  type="text"
+                  inputMode="decimal"
+                  placeholder="0,00"
+                  value={persValorInicial}
+                  onChange={(e) => setPersValorInicial(e.target.value)}
+                  className="w-full px-3 py-2 text-xs font-mono rounded-lg border border-[#DFDCEB] dark:border-[#372866] bg-white dark:bg-[#140E2A]"
+                />
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
+                  Usado quando não houver turno anterior para puxar automaticamente.
+                </p>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-200 mb-1">
+                  Valor mínimo de diferença para alertar no sino (R$)
+                </label>
+                <input
+                  type="text"
+                  inputMode="decimal"
+                  placeholder="0,00"
+                  value={persValorMinAlerta}
+                  onChange={(e) => setPersValorMinAlerta(e.target.value)}
+                  className="w-full px-3 py-2 text-xs font-mono rounded-lg border border-[#DFDCEB] dark:border-[#372866] bg-white dark:bg-[#140E2A]"
+                />
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
+                  Deixe 0,00 para receber alerta de qualquer diferença de caixa.
+                </p>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-200 mb-1">
+                  Recado na tela inicial (opcional)
+                </label>
+                <textarea
+                  rows={2}
+                  maxLength={400}
+                  placeholder="Ex.: Confira as chaves dos armários antes de sair."
+                  value={persMensagemBoasVindas}
+                  onChange={(e) => setPersMensagemBoasVindas(e.target.value)}
+                  className="w-full px-3 py-2 text-xs rounded-lg border border-[#DFDCEB] dark:border-[#372866] bg-white dark:bg-[#140E2A]"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-200 mb-1">
+                  Lembrete ao fechar o turno (opcional)
+                </label>
+                <textarea
+                  rows={2}
+                  maxLength={400}
+                  placeholder="Ex.: Conferiu o troco, o celular da recepção e desligou o ar?"
+                  value={persLembreteFechamento}
+                  onChange={(e) => setPersLembreteFechamento(e.target.value)}
+                  className="w-full px-3 py-2 text-xs rounded-lg border border-[#DFDCEB] dark:border-[#372866] bg-white dark:bg-[#140E2A]"
+                />
+              </div>
+            </div>
+
+            <div className="border-t border-[#EEEBF6] dark:border-[#281E4A] pt-4 space-y-2.5 text-xs">
+              <p className="font-semibold text-slate-700 dark:text-slate-200 mb-2">
+                Recursos e alertas
+              </p>
+
+              <label className="flex items-start gap-2.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={persAchados}
+                  onChange={(e) => setPersAchados(e.target.checked)}
+                  className="mt-0.5 rounded border-[#DFDCEB] accent-[#362569] dark:accent-[#E4FE43]"
+                />
+                <span>
+                  Mostrar a aba <strong>Achados e perdidos</strong> no menu lateral
+                </span>
+              </label>
+
+              <label className="flex items-start gap-2.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={persComentarios}
+                  onChange={(e) => setPersComentarios(e.target.checked)}
+                  className="mt-0.5 rounded border-[#DFDCEB] accent-[#362569] dark:accent-[#E4FE43]"
+                />
+                <span>
+                  Permitir que a equipe escreva <strong>comentários e contestações</strong> nas
+                  passagens
+                </span>
+              </label>
+
+              <label className="flex items-start gap-2.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={persAvisoChecklist}
+                  onChange={(e) => setPersAvisoChecklist(e.target.checked)}
+                  className="mt-0.5 rounded border-[#DFDCEB] accent-[#362569] dark:accent-[#E4FE43]"
+                />
+                <span>
+                  Mostrar aviso no início quando houver <strong>itens do checklist pendentes</strong>
+                </span>
+              </label>
+
+              <label className="flex items-start gap-2.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={persAlertarAbertura}
+                  onChange={(e) => setPersAlertarAbertura(e.target.checked)}
+                  className="mt-0.5 rounded border-[#DFDCEB] accent-[#362569] dark:accent-[#E4FE43]"
+                />
+                <span>
+                  Avisar no sino de urgências quando a <strong>abertura do turno</strong> tiver
+                  diferença de valor
+                </span>
+              </label>
+
+              <label className="flex items-start gap-2.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={persAlertarRecorrente}
+                  onChange={(e) => setPersAlertarRecorrente(e.target.checked)}
+                  className="mt-0.5 rounded border-[#DFDCEB] accent-[#362569] dark:accent-[#E4FE43]"
+                />
+                <span>
+                  Avisar no sino de urgências sobre <strong>problemas repetidos no checklist</strong>
+                </span>
+              </label>
+            </div>
+
+            <div className="flex justify-end pt-2">
+              <button
+                type="submit"
+                disabled={savingPers}
+                className="inline-flex items-center gap-1.5 px-5 py-2 text-xs font-semibold rounded-lg bg-[#362569] hover:bg-[#2A1C54] dark:bg-[#E4FE43] dark:hover:bg-[#d5f132] text-white dark:text-[#1D123D] disabled:opacity-50 cursor-pointer"
+              >
+                <Save className="w-3.5 h-3.5" />
+                <span>{savingPers ? 'Salvando...' : 'Salvar personalizações'}</span>
+              </button>
+            </div>
+          </form>
+        )}
       </section>
 
       {/* Danger Zone: Clear all records keeping users */}

@@ -156,7 +156,7 @@ export function DashboardView({
   }, [state.turnos, state.turnos_participantes, usuario.id]);
 
   const checklistAtivoPendente = useMemo(() => {
-    if (!turnoAtivo) return 0;
+    if (!turnoAtivo || state.personalizacoes?.aviso_checklist_antes_fechar === false) return 0;
     const ativos = state.itens_checklist.filter((i) => i.ativo);
     const conferidos = new Set(
       state.registros_checklist
@@ -164,7 +164,12 @@ export function DashboardView({
         .map((r) => r.item_id)
     );
     return ativos.filter((i) => !conferidos.has(i.id)).length;
-  }, [turnoAtivo, state.itens_checklist, state.registros_checklist]);
+  }, [
+    turnoAtivo,
+    state.itens_checklist,
+    state.registros_checklist,
+    state.personalizacoes?.aviso_checklist_antes_fechar,
+  ]);
 
   const temPrioridades =
     turnosAbertos.length > 0 ||
@@ -173,6 +178,11 @@ export function DashboardView({
 
   return (
     <div className="space-y-6">
+      {state.personalizacoes?.mensagem_boas_vindas && (
+        <div className="bg-[#EFEAFA] dark:bg-[#241A47] border border-[#CFC7EB] dark:border-[#413075] rounded-xl px-4 py-3 text-xs text-[#2A1C54] dark:text-[#E4FE43] font-medium">
+          {state.personalizacoes.mensagem_boas_vindas}
+        </div>
+      )}
       {temPrioridades && (
         <section className="bg-amber-50 dark:bg-amber-950/35 border-2 border-amber-400 dark:border-amber-700 rounded-xl p-5 space-y-3">
           <div className="flex items-center gap-2 text-sm font-bold text-amber-950 dark:text-amber-200">
