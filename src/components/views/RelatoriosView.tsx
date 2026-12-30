@@ -10,6 +10,7 @@ import type { AppStatePayload } from '../../types/domain';
 
 interface RelatoriosViewProps {
   state: AppStatePayload;
+  emitidoPor?: string;
   onNotify: (msg: string, type?: 'ok' | 'err') => void;
 }
 
@@ -56,7 +57,7 @@ const CATALOGO_RELATORIOS: Array<{ id: TipoRelatorio; titulo: string; descricao:
   },
 ];
 
-export function RelatoriosView({ state, onNotify }: RelatoriosViewProps) {
+export function RelatoriosView({ state, emitidoPor, onNotify }: RelatoriosViewProps) {
   const [dataInicio, setDataInicio] = useState('');
   const [dataFim, setDataFim] = useState('');
   const [turnoId, setTurnoId] = useState<string>('');
@@ -68,19 +69,26 @@ export function RelatoriosView({ state, onNotify }: RelatoriosViewProps) {
     turnoId: turnoId ? Number(turnoId) : null,
   };
 
-  function handlePdf(tipo: TipoRelatorio) {
+  async function handlePdf(tipo: TipoRelatorio) {
+    setExporting(`pdf:${tipo}`);
     try {
-      exportRelatorioPDF(state, tipo, filter);
+      await exportRelatorioPDF(state, tipo, filter, {
+        emitidoPor,
+      });
       onNotify('Relatório PDF gerado com sucesso.', 'ok');
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Erro ao gerar PDF.', 'err');
+    } finally {
+      setExporting(null);
     }
   }
 
   async function handleExcel(tipo: TipoRelatorio) {
-    setExporting(tipo);
+    setExporting(`xlsx:${tipo}`);
     try {
-      await exportRelatorioExcel(state, tipo, filter);
+      await exportRelatorioExcel(state, tipo, filter, {
+        emitidoPor,
+      });
       onNotify('Planilha Excel (.xlsx) exportada com sucesso.', 'ok');
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Erro ao gerar Excel.', 'err');
@@ -90,7 +98,7 @@ export function RelatoriosView({ state, onNotify }: RelatoriosViewProps) {
   }
 
   return (
-    <div className="space-y-6 print-full">
+    <div className="space-y-6 print-full view-enter">
       <section className="no-print bg-white dark:bg-[#1B1336] border border-[#E4E1F0] dark:border-[#2F2357] rounded-xl p-6">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-5">
           <div>
@@ -98,8 +106,8 @@ export function RelatoriosView({ state, onNotify }: RelatoriosViewProps) {
               Filtros de emissão
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-              Defina um intervalo de datas ou selecione um turno individual para exportação em PDF ou
-              Excel (.xlsx).
+              Defina um intervalo de datas ou selecione um turno individual. Os documentos já saem
+              com capa organizada, logo da 349 CT e tabelas ajustadas.
             </p>
           </div>
           <button
@@ -168,20 +176,21 @@ export function RelatoriosView({ state, onNotify }: RelatoriosViewProps) {
             <div className="no-print flex items-center gap-2">
               <button
                 type="button"
-                onClick={() => handlePdf(rel.id)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-[#362569] hover:bg-[#2A1C54] dark:bg-[#E4FE43] dark:hover:bg-[#d5f132] text-white dark:text-[#1D123D] cursor-pointer"
+                disabled={exporting === `pdf:${rel.id}`}
+                onClick={() => void handlePdf(rel.id)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg btn-brand disabled:opacity-50 cursor-pointer"
               >
                 <FileText className="w-3.5 h-3.5" />
-                <span>PDF</span>
+                <span>{exporting === `pdf:${rel.id}` ? 'Gerando...' : 'PDF'}</span>
               </button>
               <button
                 type="button"
-                disabled={exporting === rel.id}
+                disabled={exporting === `xlsx:${rel.id}`}
                 onClick={() => void handleExcel(rel.id)}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-[#DFDCEB] dark:border-[#372866] hover:bg-[#F7F5FC] dark:hover:bg-[#261B4B] disabled:opacity-50 cursor-pointer"
               >
                 <FileSpreadsheet className="w-3.5 h-3.5" />
-                <span>{exporting === rel.id ? 'Exportando...' : 'Excel (.xlsx)'}</span>
+                <span>{exporting === `xlsx:${rel.id}` ? 'Exportando...' : 'Excel (.xlsx)'}</span>
               </button>
             </div>
           </div>

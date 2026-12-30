@@ -3,6 +3,7 @@ import {
   ArrowDownLeft,
   ArrowRight,
   ArrowUpRight,
+  Banknote,
   CreditCard,
   Plus,
   SlidersHorizontal,
@@ -77,6 +78,7 @@ export function FinanceiroView({
 }: FinanceiroViewProps) {
   const [tipo, setTipo] = useState<TipoMovimentacao>('ENTRADA');
   const [valorStr, setValorStr] = useState('');
+  const [valorRecebidoStr, setValorRecebidoStr] = useState('');
   const [descricao, setDescricao] = useState('');
   const [justificativa, setJustificativa] = useState('');
   const [cliente, setCliente] = useState('');
@@ -111,6 +113,36 @@ export function FinanceiroView({
   }, [turnoAtivo, movsTurno]);
 
   const valorDigitadoCentavos = parseBRLToCentavos(valorStr);
+  const valorRecebidoCentavos = parseBRLToCentavos(valorRecebidoStr);
+
+  const infoTroco = useMemo(() => {
+    if (tipo !== 'ENTRADA' && tipo !== 'VENDA_PLANO') return null;
+    if (valorDigitadoCentavos === null || valorDigitadoCentavos <= 0) return null;
+    if (!valorRecebidoStr.trim() || valorRecebidoCentavos === null || valorRecebidoCentavos <= 0) {
+      return null;
+    }
+    const troco = valorRecebidoCentavos - valorDigitadoCentavos;
+    return {
+      recebido: valorRecebidoCentavos,
+      troco,
+      insuficienteCliente: troco < 0,
+      insuficienteGaveta: troco > 0 && resumo !== null && troco > resumo.saldo_esperado,
+    };
+  }, [tipo, valorDigitadoCentavos, valorRecebidoStr, valorRecebidoCentavos, resumo]);
+
+  const notasRapidas = useMemo(() => {
+    if (valorDigitadoCentavos === null || valorDigitadoCentavos <= 0) return [];
+    const base = [2000, 5000, 10000, 15000, 20000, 30000, 50000];
+    const above = base.filter((b) => b > valorDigitadoCentavos);
+    const nextFifty = Math.ceil((valorDigitadoCentavos + 1) / 5000) * 5000;
+    const nextHundred = Math.ceil((valorDigitadoCentavos + 1) / 10000) * 10000;
+    const merged = Array.from(new Set([...above, nextFifty, nextHundred]))
+      .filter((v) => v > valorDigitadoCentavos)
+      .sort((a, b) => a - b)
+      .slice(0, 4);
+    return merged;
+  }, [valorDigitadoCentavos]);
+
   const previsaoAposLancamento = useMemo(() => {
     if (!resumo || valorDigitadoCentavos === null || valorDigitadoCentavos === 0) return null;
     if (tipo !== 'AJUSTE' && valorDigitadoCentavos < 0) return null;
@@ -148,6 +180,19 @@ export function FinanceiroView({
       return;
     }
 
+    let recebidoParaEnviar: number | null = null;
+    if ((tipo === 'ENTRADA' || tipo === 'VENDA_PLANO') && valorRecebidoStr.trim()) {
+      if (valorRecebidoCentavos === null || valorRecebidoCentavos <= 0) {
+        setFormError('Informe um valor válido em "Dinheiro entregue pelo cliente" ou deixe em branco.');
+        return;
+      }
+      if (valorRecebidoCentavos < valorCentavos) {
+        setFormError('O valor entregue pelo cliente não pode ser menor que o valor cobrado.');
+        return;
+      }
+      recebidoParaEnviar = valorRecebidoCentavos;
+    }
+
     setSubmitting(true);
     try {
       await apiRequest('/api/movimentacoes', {
@@ -159,6 +204,7 @@ export function FinanceiroView({
           valor: valorCentavos,
           descricao: descricao.trim(),
           justificativa: justificativa.trim() || null,
+          valor_recebido_cliente: recebidoParaEnviar,
           venda_plano:
             tipo === 'VENDA_PLANO'
               ? {
@@ -170,6 +216,7 @@ export function FinanceiroView({
         },
       });
       setValorStr('');
+      setValorRecebidoStr('');
       setDescricao('');
       setJustificativa('');
       setCliente('');
@@ -177,7 +224,12 @@ export function FinanceiroView({
       setPlano('');
       setOperacaoId(gerarUUID());
       await onRefresh();
-      onNotify('Lançamento registrado no caixa com sucesso.', 'ok');
+      onNotify(
+        recebidoParaEnviar && recebidoParaEnviar > valorCentavos
+          ? `Lançamento salvo! Troco a devolver: ${formatBRL(recebidoParaEnviar - valorCentavos)}.`
+          : 'Lançamento registrado no caixa com sucesso.',
+        'ok'
+      );
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Erro ao registrar movimentação.';
       setFormError(msg);
@@ -208,7 +260,7 @@ export function FinanceiroView({
     state.usuarios.find((u) => u.id === id)?.funcionario_nome || `#${id}`;
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 view-enter">
       {/* Empty Shift Guidance */}
       {!turnoAtivo && (
         <section className="bg-amber-50 dark:bg-amber-950/35 border border-amber-200 dark:border-amber-900/60 rounded-xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -309,6 +361,7 @@ export function FinanceiroView({
                 type="button"
                 onClick={() => {
                   setTipo(op.tipo);
+                  setValorRecebidoStr('');
                   setFormError(null);
                 }}
                 className={`text-left p-3.5 rounded-xl border transition-colors cursor-pointer ${
@@ -455,12 +508,145 @@ export function FinanceiroView({
             </div>
           )}
 
+          {(tipo === 'ENTRADA' || tipo === 'VENDA_PLANO') && (
+            <div className="p-4 rounded-xl bg-[#FAF9FE] dark:bg-[#140E2A] border border-[#E4E1F0] dark:border-[#2F2357] space-y-3">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-xs font-semibold text-slate-900 dark:text-white">
+                  <Banknote className="w-4 h-4 text-brand shrink-0" />
+                  <span>Dinheiro físico e cálculo de troco (opcional)</span>
+                </div>
+                <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Informe quanto o cliente entregou para calcular o troco e registrar no extrato.
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3 items-end">
+                <div>
+                  <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-300 mb-1">
+                    Quanto o cliente deu em dinheiro (R$)
+                  </label>
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    value={valorRecebidoStr}
+                    onChange={(e) => setValorRecebidoStr(e.target.value)}
+                    placeholder={
+                      valorDigitadoCentavos && valorDigitadoCentavos > 0
+                        ? `Ex.: ${((Math.ceil(valorDigitadoCentavos / 5000) * 5000) / 100)
+                            .toFixed(2)
+                            .replace('.', ',')}`
+                        : 'Ex.: 200,00'
+                    }
+                    className="w-full px-3 py-2 text-sm font-mono tabular-nums rounded-lg border border-[#DFDCEB] dark:border-[#372866] bg-white dark:bg-[#1B1336]"
+                  />
+                </div>
+
+                <div className="md:col-span-2 flex flex-wrap gap-1.5">
+                  {valorDigitadoCentavos !== null && valorDigitadoCentavos > 0 && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setValorRecebidoStr(
+                          (valorDigitadoCentavos / 100).toFixed(2).replace('.', ',')
+                        )
+                      }
+                      className="px-2.5 py-2 text-[11px] font-medium rounded-lg border border-[#DFDCEB] dark:border-[#372866] bg-white dark:bg-[#1B1336] hover:bg-[#F2EFFB] dark:hover:bg-[#261B4B] cursor-pointer whitespace-nowrap"
+                    >
+                      Exato ({formatBRL(valorDigitadoCentavos)})
+                    </button>
+                  )}
+                  {notasRapidas.map((nota) => (
+                    <button
+                      key={nota}
+                      type="button"
+                      onClick={() =>
+                        setValorRecebidoStr((nota / 100).toFixed(2).replace('.', ','))
+                      }
+                      className="px-2.5 py-2 text-[11px] font-mono tabular-nums font-medium rounded-lg border border-[#DFDCEB] dark:border-[#372866] bg-white dark:bg-[#1B1336] hover:bg-[#F2EFFB] dark:hover:bg-[#261B4B] cursor-pointer whitespace-nowrap"
+                    >
+                      {formatBRL(nota)}
+                    </button>
+                  ))}
+                  {valorRecebidoStr && (
+                    <button
+                      type="button"
+                      onClick={() => setValorRecebidoStr('')}
+                      className="px-2.5 py-2 text-[11px] font-medium rounded-lg text-slate-500 hover:text-slate-800 dark:hover:text-white cursor-pointer"
+                    >
+                      Limpar
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {infoTroco && (
+                <div
+                  className={`p-3 rounded-lg border text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2 ${
+                    infoTroco.insuficienteCliente
+                      ? 'bg-red-50 dark:bg-red-950/40 border-red-200 dark:border-red-900/60 text-red-700 dark:text-red-300'
+                      : infoTroco.insuficienteGaveta
+                        ? 'bg-amber-50 dark:bg-amber-950/40 border-amber-300 dark:border-amber-800 text-amber-900 dark:text-amber-200'
+                        : 'bg-emerald-50/70 dark:bg-emerald-950/25 border-emerald-200 dark:border-emerald-900/60 text-emerald-900 dark:text-emerald-200'
+                  }`}
+                >
+                  {infoTroco.insuficienteCliente ? (
+                    <span>
+                      Faltam{' '}
+                      <strong className="font-mono tabular-nums">
+                        {formatBRL(Math.abs(infoTroco.troco))}
+                      </strong>{' '}
+                      para completar o valor cobrado.
+                    </span>
+                  ) : (
+                    <>
+                      <div className="flex flex-wrap gap-x-4 gap-y-1">
+                        <span>
+                          Entra no caixa:{' '}
+                          <strong className="font-mono tabular-nums">
+                            +{formatBRL(infoTroco.recebido)}
+                          </strong>
+                        </span>
+                        <span>
+                          Sai de troco:{' '}
+                          <strong className="font-mono tabular-nums">
+                            -{formatBRL(infoTroco.troco)}
+                          </strong>
+                        </span>
+                        {valorDigitadoCentavos !== null && (
+                          <span>
+                            Fica líquido:{' '}
+                            <strong className="font-mono tabular-nums">
+                              +{formatBRL(valorDigitadoCentavos)}
+                            </strong>
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-sm font-mono tabular-nums font-bold whitespace-nowrap">
+                        {infoTroco.troco > 0
+                          ? `Devolver ${formatBRL(infoTroco.troco)}`
+                          : 'Sem troco'}
+                      </div>
+                    </>
+                  )}
+                </div>
+              )}
+
+              {infoTroco?.insuficienteGaveta && (
+                <p className="text-[11px] text-amber-700 dark:text-amber-300 font-medium">
+                  Atenção: o troco de {formatBRL(infoTroco.troco)} é maior que o saldo atual em
+                  gaveta ({resumo ? formatBRL(resumo.saldo_esperado) : 'R$ 0,00'}). Confira se há
+                  notas menores disponíveis antes de confirmar.
+                </p>
+              )}
+            </div>
+          )}
+
           {previsaoAposLancamento && resumo && (
             <div className="p-3 rounded-lg bg-[#F7F5FC] dark:bg-[#140E2A] border border-[#E4E1F0] dark:border-[#372866] flex flex-wrap items-center justify-between gap-2 text-xs">
               <span className="text-slate-600 dark:text-slate-300">
-                <strong>Previsão inteligente:</strong> com este lançamento de{' '}
+                <strong>Previsão inteligente:</strong> com este lançamento líquido de{' '}
                 <span
-                  className={`font-mono font-semibold ${
+                  className={`font-mono tabular-nums font-semibold ${
                     previsaoAposLancamento.delta < 0
                       ? 'text-red-700 dark:text-red-400'
                       : 'text-emerald-700 dark:text-emerald-400'
@@ -471,35 +657,38 @@ export function FinanceiroView({
                     : formatBRL(previsaoAposLancamento.delta)}
                 </span>
                 , o saldo esperado passa de{' '}
-                <span className="font-mono">{formatBRL(resumo.saldo_esperado)}</span> para:
+                <span className="font-mono tabular-nums">{formatBRL(resumo.saldo_esperado)}</span>{' '}
+                para:
               </span>
-              <span className="font-mono text-sm font-bold text-[#362569] dark:text-[#E4FE43]">
+              <span className="font-mono tabular-nums text-sm font-bold text-brand">
                 {formatBRL(previsaoAposLancamento.novoSaldo)}
               </span>
             </div>
           )}
 
-          {(tipo === 'AJUSTE' || tipo === 'RETIRADA') && (
-            <div>
-              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-                {tipo === 'AJUSTE'
-                  ? 'Motivo e quem autorizou o ajuste (obrigatório)'
-                  : 'Quem recebeu o dinheiro / observação (opcional, recomendado)'}
-              </label>
-              <input
-                type="text"
-                required={tipo === 'AJUSTE'}
-                value={justificativa}
-                onChange={(e) => setJustificativa(e.target.value)}
-                placeholder={
-                  tipo === 'AJUSTE'
-                    ? 'Ex.: Autorizado pela gerência para corrigir lançamento anterior'
-                    : 'Ex.: Entregue para o gerente / colocado no cofre'
-                }
-                className="w-full px-3 py-2 text-sm rounded-lg border border-[#DFDCEB] dark:border-[#372866] bg-white dark:bg-[#140E2A]"
-              />
-            </div>
-          )}
+          <div>
+            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+              {tipo === 'AJUSTE'
+                ? 'Motivo e quem autorizou o ajuste (obrigatório)'
+                : tipo === 'RETIRADA'
+                  ? 'Quem recebeu o dinheiro / observação (opcional, recomendado)'
+                  : 'Observação sobre o pagamento ou troco (opcional)'}
+            </label>
+            <input
+              type="text"
+              required={tipo === 'AJUSTE'}
+              value={justificativa}
+              onChange={(e) => setJustificativa(e.target.value)}
+              placeholder={
+                tipo === 'AJUSTE'
+                  ? 'Ex.: Autorizado pela gerência para corrigir lançamento anterior'
+                  : tipo === 'RETIRADA'
+                    ? 'Ex.: Entregue para o gerente / colocado no cofre'
+                    : 'Ex.: Devolvido em moedas, cliente ficou com crédito de R$ 0,10...'
+              }
+              className="w-full px-3 py-2 text-sm rounded-lg border border-[#DFDCEB] dark:border-[#372866] bg-white dark:bg-[#140E2A]"
+            />
+          </div>
 
           <div className="flex flex-wrap items-center gap-3">
             <button

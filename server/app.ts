@@ -42,7 +42,8 @@ export interface ConnectedTerminalInfo {
   conectado_em: string;
 }
 
-const MAX_UPLOAD_BYTES = 5 * 1024 * 1024;
+const MAX_IMAGE_UPLOAD_BYTES = 350 * 1024;
+const MAX_PDF_UPLOAD_BYTES = 2 * 1024 * 1024;
 const ALLOWED_UPLOAD_MIMES = new Set([
   'image/png',
   'image/jpeg',
@@ -50,9 +51,65 @@ const ALLOWED_UPLOAD_MIMES = new Set([
   'application/pdf',
 ]);
 
+/**
+ * Strips extra whitespace, repeated blank lines, and zero-width characters
+ * so every text stored in Supabase stays clean and minimal on free-tier storage.
+ */
+function compactText(raw: string | null | undefined, maxLen: number): string {
+  if (!raw) return '';
+  return raw
+    .replace(/\r\n?/g, '\n')
+    .replace(/[\u200B-\u200D\uFEFF]/g, '')
+    .replace(/[ \t\f\v]+/g, ' ')
+    .replace(/ *\n */g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim()
+    .slice(0, maxLen);
+}
+
+function compactNullableText(raw: string | null | undefined, maxLen: number): string | null {
+  const cleaned = compactText(raw, maxLen);
+  return cleaned.length > 0 ? cleaned : null;
+}
+
+/**
+ * Compacts audit JSONB payloads by removing null/empty fields and truncating
+ * verbose strings so the auditoria table does not bloat the free database.
+ */
+function compactAuditPayload(
+  obj: Record<string, unknown> | null,
+  depth = 0
+): Record<string, unknown> | null {
+  if (!obj || depth > 2) return null;
+  const out: Record<string, unknown> = {};
+  for (const [key, val] of Object.entries(obj)) {
+    if (val === null || val === undefined || val === '') continue;
+    if (typeof val === 'string') {
+      const cleaned = compactText(val, 220);
+      if (cleaned) out[key] = cleaned;
+    } else if (typeof val === 'number' || typeof val === 'boolean') {
+      out[key] = val;
+    } else if (Array.isArray(val)) {
+      if (val.length > 0) {
+        out[key] = val.slice(0, 12).map((item) =>
+          typeof item === 'string'
+            ? compactText(item, 80)
+            : typeof item === 'number' || typeof item === 'boolean'
+              ? item
+              : '[obj]'
+        );
+      }
+    } else if (typeof val === 'object') {
+      const nested = compactAuditPayload(val as Record<string, unknown>, depth + 1);
+      if (nested && Object.keys(nested).length > 0) out[key] = nested;
+    }
+  }
+  return Object.keys(out).length > 0 ? out : null;
+}
+
 export function sanitizeTerminal(raw: unknown): string {
   if (typeof raw !== 'string') return 'WEB';
-  return raw.trim().slice(0, 60) || 'WEB';
+  return compactText(raw, 60) || 'WEB';
 }
 
 function isMissingColumn(
@@ -197,8 +254,8 @@ async function appendAudit(params: {
     await sb.from('auditoria').insert({
       tabela: params.tabela,
       operacao: params.operacao,
-      anterior: params.anterior,
-      novo: params.novo,
+      anterior: compactAuditPayload(params.anterior),
+      novo: compactAuditPayload(params.novo),
       usuario_id: params.usuario_id,
       usuario_login: params.usuario_login,
       terminal: params.terminal,
@@ -1309,7 +1366,7 @@ export function createApiApp(options?: {
       }
 
       const diferenca = data.valor_entregue - resumo.saldo_esperado;
-      const just = (data.justificativa || '').trim();
+      const just = compactText(data.justificativa, 1200);
       if (diferenca !== 0 && pers.exigir_observacao_diferenca_caixa && !just) {
         throw new Error('BAD_REQUEST: Há divergência de caixa. Informe a justificativa obrigatória.');
       }
@@ -1347,7 +1404,7 @@ export function createApiApp(options?: {
           turno_id: turnoId,
           entregue_por: usuario.id,
           status: 'AGUARDANDO',
-          observacoes: data.observacoes_finais?.trim() || null,
+          observacoes: compactNullableText(data.observacoes_finais, 1500),
         };
         let { error: passInsertErr } = await sb.from('passagens_servico').insert(passPayload);
         if (passInsertErr && isMissingColumn(passInsertErr, 'observacoes')) {
@@ -1361,12 +1418,16 @@ export function createApiApp(options?: {
       }
 
       if (data.pendencias_transmitidas && data.pendencias_transmitidas.length > 0) {
-        await sb.from('pendencias').insert(
-          data.pendencias_transmitidas.map((descricao) => ({
+        const pendRows = data.pendencias_transmitidas
+          .map((d) => compactText(d, 400))
+          .filter(Boolean)
+          .map((descricao) => ({
             turno_id: turnoId,
             descricao,
-          }))
-        );
+          }));
+        if (pendRows.length > 0) {
+          await sb.from('pendencias').insert(pendRows);
+        }
       }
 
       await appendAudit({
@@ -1609,7 +1670,7 @@ export function createApiApp(options?: {
       }
 
       const rows = data.itens.map((entry) => {
-        const desc = (entry.descricao || '').trim();
+        const desc = compactText(entry.descricao, 800);
         if (entry.status === 'COM_NOVIDADE' && !desc) {
           throw new Error('BAD_REQUEST: Descreva a novidade para todos os itens marcados com novidade.');
         }
@@ -1658,6 +1719,7 @@ export function createApiApp(options?: {
         valor: z.number().int().refine((v) => v !== 0),
         descricao: z.string().trim().min(2).max(400),
         justificativa: z.string().max(1000).nullable().optional(),
+        valor_recebido_cliente: z.number().int().min(0).max(100_000_000).nullable().optional(),
         venda_plano: z
           .object({
             cliente: z.string().trim().min(2).max(160),
@@ -1691,6 +1753,30 @@ export function createApiApp(options?: {
         throw new Error('BAD_REQUEST: Informe os dados da venda do plano.');
       }
 
+      const formatBRLServer = (cents: number) =>
+        (cents / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+
+      let justificativaFinal = compactText(data.justificativa, 800);
+      if (
+        (data.tipo === 'ENTRADA' || data.tipo === 'VENDA_PLANO') &&
+        typeof data.valor_recebido_cliente === 'number' &&
+        data.valor_recebido_cliente > 0
+      ) {
+        if (data.valor_recebido_cliente < data.valor) {
+          throw new Error(
+            'BAD_REQUEST: O valor entregue pelo cliente não pode ser menor que o valor cobrado.'
+          );
+        }
+        const trocoCents = data.valor_recebido_cliente - data.valor;
+        const resumoTroco =
+          trocoCents > 0
+            ? `Dinheiro recebido: ${formatBRLServer(data.valor_recebido_cliente)} · Troco devolvido: ${formatBRLServer(trocoCents)}`
+            : `Pago em dinheiro exato: ${formatBRLServer(data.valor_recebido_cliente)}`;
+        justificativaFinal = justificativaFinal
+          ? `${resumoTroco} · Obs.: ${justificativaFinal}`
+          : resumoTroco;
+      }
+
       const { data: dup } = await sb
         .from('movimentacoes_financeiras')
         .select('*')
@@ -1717,8 +1803,8 @@ export function createApiApp(options?: {
           turno_id: data.turno_id,
           tipo: data.tipo,
           valor: data.valor,
-          descricao: data.descricao,
-          justificativa: data.justificativa?.trim() || null,
+          descricao: compactText(data.descricao, 300),
+          justificativa: justificativaFinal || null,
           usuario_id: usuario.id,
           terminal,
         })
@@ -1729,9 +1815,9 @@ export function createApiApp(options?: {
       if (data.tipo === 'VENDA_PLANO' && data.venda_plano) {
         const { error: vpErr } = await sb.from('vendas_planos').insert({
           movimentacao_id: mov.id,
-          cliente: data.venda_plano.cliente,
-          matricula: data.venda_plano.matricula,
-          plano: data.venda_plano.plano,
+          cliente: compactText(data.venda_plano.cliente, 140),
+          matricula: compactText(data.venda_plano.matricula, 50),
+          plano: compactText(data.venda_plano.plano, 100),
         });
         if (vpErr) throw mapPgError(vpErr, 'Erro ao registrar venda de plano');
       }
@@ -1793,13 +1879,13 @@ export function createApiApp(options?: {
         .from('ocorrencias')
         .insert({
           turno_id: data.turno_id,
-          titulo: data.titulo,
-          descricao: data.descricao,
-          categoria: data.categoria,
+          titulo: compactText(data.titulo, 160),
+          descricao: compactText(data.descricao, 3000),
+          categoria: compactText(data.categoria, 60),
           gravidade: data.gravidade,
-          envolvidos: data.envolvidos?.trim() || null,
-          consequencias: data.consequencias?.trim() || null,
-          providencias: data.providencias?.trim() || null,
+          envolvidos: compactNullableText(data.envolvidos, 500),
+          consequencias: compactNullableText(data.consequencias, 1200),
+          providencias: compactNullableText(data.providencias, 1500),
           situacao: 'PENDENTE',
           responsavel_id: data.responsavel_id ?? null,
           usuario_id: usuario.id,
@@ -1847,8 +1933,10 @@ export function createApiApp(options?: {
 
       const updateFields: Record<string, unknown> = { versao: data.versao + 1 };
       if (data.situacao) updateFields.situacao = data.situacao;
-      if (data.providencias !== undefined) updateFields.providencias = data.providencias?.trim() || null;
-      if (data.consequencias !== undefined) updateFields.consequencias = data.consequencias?.trim() || null;
+      if (data.providencias !== undefined)
+        updateFields.providencias = compactNullableText(data.providencias, 1500);
+      if (data.consequencias !== undefined)
+        updateFields.consequencias = compactNullableText(data.consequencias, 1200);
       if (data.responsavel_id !== undefined) updateFields.responsavel_id = data.responsavel_id;
 
       const { data: updated, error } = await sb
@@ -1894,8 +1982,13 @@ export function createApiApp(options?: {
         throw new Error('BAD_REQUEST: Formato não permitido. Envie PNG, JPG, WEBP ou PDF.');
       }
       const buffer = Buffer.from(data.base64, 'base64');
-      if (buffer.length > MAX_UPLOAD_BYTES) {
-        throw new Error('BAD_REQUEST: Anexo deve ter no máximo 5 MB.');
+      const maxAllowed = data.mime === 'application/pdf' ? MAX_PDF_UPLOAD_BYTES : MAX_IMAGE_UPLOAD_BYTES;
+      if (buffer.length > maxAllowed) {
+        throw new Error(
+          data.mime === 'application/pdf'
+            ? 'BAD_REQUEST: O PDF deve ter no máximo 2 MB.'
+            : 'BAD_REQUEST: A foto deve estar compactada (máximo 350 KB).'
+        );
       }
       const ext =
         data.mime === 'image/png'
@@ -1910,10 +2003,14 @@ export function createApiApp(options?: {
 
       const { error: upErr } = await sb.storage
         .from(STORAGE_BUCKET)
-        .upload(storedName, buffer, { contentType: data.mime, upsert: false });
+        .upload(storedName, buffer, {
+          contentType: data.mime,
+          upsert: false,
+          cacheControl: '31536000',
+        });
       if (upErr) throw new Error(`Erro ao enviar para Supabase Storage: ${upErr.message}`);
 
-      const safeOriginal = path.basename(data.nome).replace(/[^a-zA-Z0-9._-]/g, '_');
+      const safeOriginal = path.basename(data.nome).replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 120);
       const { data: rec, error: insErr } = await sb
         .from('anexos')
         .insert({
@@ -2000,8 +2097,8 @@ export function createApiApp(options?: {
           ? data.foto.base64.split(',').pop() || ''
           : data.foto.base64;
         const buffer = Buffer.from(cleaned, 'base64');
-        if (buffer.length > MAX_UPLOAD_BYTES) {
-          throw new Error('BAD_REQUEST: A foto deve ter no máximo 5 MB.');
+        if (buffer.length > MAX_IMAGE_UPLOAD_BYTES) {
+          throw new Error('BAD_REQUEST: A foto deve estar compactada (máximo 350 KB).');
         }
         const ext =
           data.foto.mime === 'image/png'
@@ -2012,7 +2109,11 @@ export function createApiApp(options?: {
         const storedName = `achado_${Date.now()}_${crypto.randomBytes(5).toString('hex')}${ext}`;
         const { error: upErr } = await sb.storage
           .from(STORAGE_BUCKET)
-          .upload(storedName, buffer, { contentType: data.foto.mime, upsert: false });
+          .upload(storedName, buffer, {
+            contentType: data.foto.mime,
+            upsert: false,
+            cacheControl: '31536000',
+          });
         if (upErr) throw new Error(`Erro ao enviar foto: ${upErr.message}`);
         fotoCaminho = storedName;
       }
@@ -2021,10 +2122,10 @@ export function createApiApp(options?: {
       const nextId = list.reduce((max, item) => Math.max(max, item.id), 0) + 1;
       const novo: ItemAchadoPerdidoRecord = {
         id: nextId,
-        titulo: data.titulo,
-        descricao: data.descricao,
-        local_encontrado: data.local_encontrado,
-        provavel_dono: data.provavel_dono,
+        titulo: compactText(data.titulo, 120),
+        descricao: compactText(data.descricao, 1000),
+        local_encontrado: compactText(data.local_encontrado, 120),
+        provavel_dono: compactText(data.provavel_dono, 120),
         data_perdido: data.data_perdido,
         turno_id: data.turno_id ?? null,
         foto_caminho: fotoCaminho,
@@ -2080,7 +2181,7 @@ export function createApiApp(options?: {
         status: 'DEVOLVIDO',
         encontrado_em: new Date().toISOString(),
         encontrado_por: usuario.id,
-        entregue_para: data.entregue_para || null,
+        entregue_para: compactNullableText(data.entregue_para, 120),
       };
       const next = [...list];
       next[idx] = updated;
@@ -2145,8 +2246,8 @@ export function createApiApp(options?: {
           ? data.foto.base64.split(',').pop() || ''
           : data.foto.base64;
         const buffer = Buffer.from(cleaned, 'base64');
-        if (buffer.length > MAX_UPLOAD_BYTES) {
-          throw new Error('BAD_REQUEST: A foto deve ter no máximo 5 MB.');
+        if (buffer.length > MAX_IMAGE_UPLOAD_BYTES) {
+          throw new Error('BAD_REQUEST: A foto deve estar compactada (máximo 350 KB).');
         }
         const ext =
           data.foto.mime === 'image/png'
@@ -2157,7 +2258,11 @@ export function createApiApp(options?: {
         const storedName = `achado_${Date.now()}_${crypto.randomBytes(5).toString('hex')}${ext}`;
         const { error: upErr } = await sb.storage
           .from(STORAGE_BUCKET)
-          .upload(storedName, buffer, { contentType: data.foto.mime, upsert: false });
+          .upload(storedName, buffer, {
+            contentType: data.foto.mime,
+            upsert: false,
+            cacheControl: '31536000',
+          });
         if (upErr) throw new Error(`Erro ao enviar foto: ${upErr.message}`);
         if (anterior.foto_caminho) {
           await sb.storage
@@ -2176,10 +2281,16 @@ export function createApiApp(options?: {
 
       const updated: ItemAchadoPerdidoRecord = {
         ...anterior,
-        titulo: data.titulo ?? anterior.titulo,
-        descricao: data.descricao ?? anterior.descricao,
-        local_encontrado: data.local_encontrado ?? anterior.local_encontrado,
-        provavel_dono: data.provavel_dono ?? anterior.provavel_dono,
+        titulo: data.titulo !== undefined ? compactText(data.titulo, 120) : anterior.titulo,
+        descricao: data.descricao !== undefined ? compactText(data.descricao, 1000) : anterior.descricao,
+        local_encontrado:
+          data.local_encontrado !== undefined
+            ? compactText(data.local_encontrado, 120)
+            : anterior.local_encontrado,
+        provavel_dono:
+          data.provavel_dono !== undefined
+            ? compactText(data.provavel_dono, 120)
+            : anterior.provavel_dono,
         data_perdido: data.data_perdido ?? anterior.data_perdido,
         turno_id: data.turno_id !== undefined ? data.turno_id : anterior.turno_id,
         foto_caminho: nextFoto,
@@ -2419,7 +2530,7 @@ export function createApiApp(options?: {
         id: `int_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
         tipo: data.tipo,
         usuario_id: usuario.id,
-        texto: data.texto,
+        texto: compactText(data.texto, 1500),
         criado_em: new Date().toISOString(),
       };
       map[key] = [...(map[key] || []), entry];

@@ -1,17 +1,26 @@
 import { Camera, RefreshCw, RotateCcw, Check, X, AlertCircle } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { encodeCanvasCompact } from '../lib/permissions';
 
 interface WebcamCaptureModalProps {
   open: boolean;
   onClose: () => void;
-  onCapture: (foto: { mime: 'image/jpeg'; base64: string; preview: string; nome: string }) => void;
+  onCapture: (foto: {
+    mime: 'image/jpeg' | 'image/webp';
+    base64: string;
+    preview: string;
+    nome: string;
+  }) => void;
 }
 
 export function WebcamCaptureModal({ open, onClose, onCapture }: WebcamCaptureModalProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const [facingMode, setFacingMode] = useState<'environment' | 'user'>('environment');
-  const [captured, setCaptured] = useState<string | null>(null);
+  const [captured, setCaptured] = useState<{
+    mime: 'image/jpeg' | 'image/webp';
+    dataUrl: string;
+  } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -37,8 +46,8 @@ export function WebcamCaptureModal({ open, onClose, onCapture }: WebcamCaptureMo
         const stream = await navigator.mediaDevices.getUserMedia({
           video: {
             facingMode: { ideal: mode },
-            width: { ideal: 1280 },
-            height: { ideal: 960 },
+            width: { ideal: 960 },
+            height: { ideal: 720 },
           },
           audio: false,
         });
@@ -82,7 +91,7 @@ export function WebcamCaptureModal({ open, onClose, onCapture }: WebcamCaptureMo
   function handleSnap() {
     const video = videoRef.current;
     if (!video || !video.videoWidth || !video.videoHeight) return;
-    const maxDim = 1280;
+    const maxDim = 900;
     let width = video.videoWidth;
     let height = video.videoHeight;
     const scale = Math.min(1, maxDim / Math.max(width, height));
@@ -94,18 +103,19 @@ export function WebcamCaptureModal({ open, onClose, onCapture }: WebcamCaptureMo
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
     ctx.drawImage(video, 0, 0, width, height);
-    const dataUrl = canvas.toDataURL('image/jpeg', 0.86);
-    setCaptured(dataUrl);
+    const encoded = encodeCanvasCompact(canvas, video, 85 * 1024, 0.68);
+    setCaptured({ mime: encoded.mime, dataUrl: encoded.dataUrl });
     stopStream();
   }
 
   function handleConfirm() {
     if (!captured) return;
+    const ext = captured.mime === 'image/webp' ? 'webp' : 'jpg';
     onCapture({
-      mime: 'image/jpeg',
-      base64: captured,
-      preview: captured,
-      nome: `foto_camera_${Date.now()}.jpg`,
+      mime: captured.mime,
+      base64: captured.dataUrl,
+      preview: captured.dataUrl,
+      nome: `foto_camera_${Date.now()}.${ext}`,
     });
     setCaptured(null);
     onClose();
@@ -145,7 +155,7 @@ export function WebcamCaptureModal({ open, onClose, onCapture }: WebcamCaptureMo
                 <p className="leading-relaxed">{error}</p>
               </div>
             ) : captured ? (
-              <img src={captured} alt="Foto capturada" className="w-full h-full object-contain" />
+              <img src={captured.dataUrl} alt="Foto capturada" className="w-full h-full object-contain" />
             ) : (
               <>
                 <video

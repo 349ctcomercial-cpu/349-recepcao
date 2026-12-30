@@ -192,14 +192,92 @@ export const MODULO_LABELS: Array<{ key: ModuloOpcionalKey; defaultLabel: string
 ];
 
 /**
- * Compresses an image File to a lightweight JPEG/WebP data URL so uploads and
- * rendering stay snappy without freezing the browser.
+ * Encodes an HTMLCanvasElement to the smallest clean WebP (preferred) or JPEG
+ * data URL below `maxTargetBytes`, stepping down quality/dimensions smoothly
+ * so photos look crisp while staying tiny on free-tier storage.
+ */
+export function encodeCanvasCompact(
+  canvas: HTMLCanvasElement,
+  sourceCanvasOrImage?: CanvasImageSource,
+  maxTargetBytes = 85 * 1024,
+  initialQuality = 0.68
+): { mime: 'image/jpeg' | 'image/webp'; dataUrl: string; bytes: number } {
+  const estimateBytes = (dataUrl: string) => {
+    const comma = dataUrl.indexOf(',');
+    const b64 = comma >= 0 ? dataUrl.slice(comma + 1) : dataUrl;
+    return Math.ceil((b64.length * 3) / 4);
+  };
+
+  // Detect WebP encoding support cleanly
+  let mime: 'image/webp' | 'image/jpeg' = 'image/webp';
+  try {
+    const probe = canvas.toDataURL('image/webp', 0.6);
+    if (!probe.startsWith('data:image/webp')) mime = 'image/jpeg';
+  } catch {
+    mime = 'image/jpeg';
+  }
+
+  const qualities = [initialQuality, 0.56, 0.46];
+  let bestUrl = '';
+  let bestBytes = Infinity;
+
+  for (const q of qualities) {
+    const candidate = canvas.toDataURL(mime, q);
+    const bytes = estimateBytes(candidate);
+    if (bytes < bestBytes) {
+      bestUrl = candidate;
+      bestBytes = bytes;
+    }
+    if (bytes <= maxTargetBytes) {
+      return { mime, dataUrl: candidate, bytes };
+    }
+  }
+
+  // One final downscale pass if still heavier than target (e.g. noisy high-detail photo)
+  if (bestBytes > maxTargetBytes && (canvas.width > 720 || canvas.height > 720)) {
+    const scale = 720 / Math.max(canvas.width, canvas.height);
+    const small = document.createElement('canvas');
+    small.width = Math.max(1, Math.round(canvas.width * scale));
+    small.height = Math.max(1, Math.round(canvas.height * scale));
+    const sctx = small.getContext('2d');
+    if (sctx) {
+      if (mime === 'image/jpeg') {
+        sctx.fillStyle = '#FFFFFF';
+        sctx.fillRect(0, 0, small.width, small.height);
+      }
+      sctx.drawImage(sourceCanvasOrImage || canvas, 0, 0, small.width, small.height);
+      const smallerUrl = small.toDataURL(mime, 0.52);
+      const smallerBytes = estimateBytes(smallerUrl);
+      if (smallerBytes < bestBytes) {
+        return { mime, dataUrl: smallerUrl, bytes: smallerBytes };
+      }
+    }
+  }
+
+  return { mime, dataUrl: bestUrl, bytes: bestBytes };
+}
+
+function replaceExt(filename: string, mime: 'image/jpeg' | 'image/webp' | 'image/png'): string {
+  const base = filename.replace(/\.[^.]+$/, '') || 'imagem';
+  const ext = mime === 'image/webp' ? '.webp' : mime === 'image/png' ? '.png' : '.jpg';
+  return `${base}${ext}`;
+}
+
+/**
+ * Strongly compresses an image File via canvas re-encoding (strips EXIF/GPS
+ * metadata, prefers WebP, targets ~40–85 KB) to protect free-tier storage.
  */
 export function compressImageFile(
   file: File,
-  maxDimension = 1280,
-  quality = 0.84
-): Promise<{ mime: 'image/jpeg' | 'image/webp' | 'image/png'; base64: string; nome: string }> {
+  maxDimension = 900,
+  quality = 0.68,
+  maxTargetBytes = 85 * 1024
+): Promise<{
+  mime: 'image/jpeg' | 'image/webp' | 'image/png';
+  base64: string;
+  nome: string;
+  bytes: number;
+}> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onerror = () => reject(new Error('Não foi possível ler a imagem.'));
@@ -207,23 +285,10 @@ export function compressImageFile(
       const dataUrl = String(reader.result || '');
       const img = new Image();
       img.onerror = () => {
-        // Fallback to raw image if decoding fails
-        resolve({
-          mime: file.type as 'image/jpeg' | 'image/webp' | 'image/png',
-          base64: dataUrl,
-          nome: file.name,
-        });
+        reject(new Error('Não foi possível decodificar a imagem enviada.'));
       };
       img.onload = () => {
         let { width, height } = img;
-        if (width <= maxDimension && height <= maxDimension && file.size <= 450 * 1024) {
-          resolve({
-            mime: file.type as 'image/jpeg' | 'image/webp' | 'image/png',
-            base64: dataUrl,
-            nome: file.name,
-          });
-          return;
-        }
         const scale = Math.min(1, maxDimension / Math.max(width, height));
         width = Math.max(1, Math.round(width * scale));
         height = Math.max(1, Math.round(height * scale));
@@ -232,16 +297,21 @@ export function compressImageFile(
         canvas.height = height;
         const ctx = canvas.getContext('2d');
         if (!ctx) {
-          resolve({
-            mime: file.type as 'image/jpeg' | 'image/webp' | 'image/png',
-            base64: dataUrl,
-            nome: file.name,
-          });
+          reject(new Error('Não foi possível otimizar a imagem neste navegador.'));
           return;
         }
+        // White backing prevents transparent PNGs from turning black in JPEG fallback
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillRect(0, 0, width, height);
         ctx.drawImage(img, 0, 0, width, height);
-        const compressed = canvas.toDataURL('image/jpeg', quality);
-        resolve({ mime: 'image/jpeg', base64: compressed, nome: file.name });
+
+        const encoded = encodeCanvasCompact(canvas, img, maxTargetBytes, quality);
+        resolve({
+          mime: encoded.mime,
+          base64: encoded.dataUrl,
+          nome: replaceExt(file.name, encoded.mime),
+          bytes: encoded.bytes,
+        });
       };
       img.src = dataUrl;
     };

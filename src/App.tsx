@@ -685,7 +685,11 @@ export default function App() {
             <HistoricoView state={state} />
           )}
           {route === 'relatorios' && hasPerm(session.usuario, state.personalizacoes, 'ver_relatorios') && (
-            <RelatoriosView state={state} onNotify={notify} />
+            <RelatoriosView
+              state={state}
+              emitidoPor={session.usuario.funcionario_nome}
+              onNotify={notify}
+            />
           )}
           {route === 'auditoria' && hasPerm(session.usuario, state.personalizacoes, 'ver_auditoria') && (
             <AuditoriaView state={state} />

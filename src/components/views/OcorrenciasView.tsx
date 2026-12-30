@@ -17,6 +17,7 @@ import {
   labelGravidade,
   labelSituacaoOcorrencia,
 } from '../../lib/format';
+import { compressImageFile } from '../../lib/permissions';
 import {
   CATEGORIAS_OCORRENCIA,
   type AppStatePayload,
@@ -194,8 +195,38 @@ export function OcorrenciasView({
 
   async function handleUpload(oc: Ocorrencia, file: File | null) {
     if (!file) return;
-    if (file.size > 5 * 1024 * 1024) {
-      onNotify('O arquivo deve ter no máximo 5 MB.', 'err');
+    const isImage = ['image/jpeg', 'image/png', 'image/webp'].includes(file.type);
+    if (isImage) {
+      if (file.size > 12 * 1024 * 1024) {
+        onNotify('Escolha uma foto com menos de 12 MB.', 'err');
+        return;
+      }
+      try {
+        const compressed = await compressImageFile(file, 960, 0.68, 95 * 1024);
+        const base64 = compressed.base64.includes(',')
+          ? compressed.base64.split(',')[1]
+          : compressed.base64;
+        await apiRequest(`/api/ocorrencias/${oc.id}/anexos`, {
+          method: 'POST',
+          body: {
+            nome: compressed.nome,
+            mime: compressed.mime,
+            base64,
+          },
+        });
+        await onRefresh();
+        onNotify('Foto otimizada e anexada com sucesso.', 'ok');
+      } catch (err) {
+        onNotify(err instanceof Error ? err.message : 'Erro ao enviar foto.', 'err');
+      }
+      return;
+    }
+    if (file.type !== 'application/pdf') {
+      onNotify('Formato não suportado. Envie uma foto (JPG, PNG, WebP) ou PDF.', 'err');
+      return;
+    }
+    if (file.size > 2 * 1024 * 1024) {
+      onNotify('O arquivo PDF deve ter no máximo 2 MB para não pesar no armazenamento.', 'err');
       return;
     }
     const reader = new FileReader();
@@ -207,12 +238,12 @@ export function OcorrenciasView({
           method: 'POST',
           body: {
             nome: file.name,
-            mime: file.type || 'image/jpeg',
+            mime: 'application/pdf',
             base64,
           },
         });
         await onRefresh();
-        onNotify('Anexo adicionado com sucesso.', 'ok');
+        onNotify('PDF anexado com sucesso.', 'ok');
       } catch (err) {
         onNotify(err instanceof Error ? err.message : 'Erro ao enviar anexo.', 'err');
       }

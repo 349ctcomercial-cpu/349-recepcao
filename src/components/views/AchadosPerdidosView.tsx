@@ -115,7 +115,7 @@ export function AchadosPerdidosView({
       return;
     }
     try {
-      const compressed = await compressImageFile(file, 1280, 0.84);
+      const compressed = await compressImageFile(file);
       onDone({
         mime: compressed.mime,
         base64: compressed.base64,
