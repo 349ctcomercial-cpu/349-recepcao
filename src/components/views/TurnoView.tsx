@@ -261,7 +261,15 @@ export function TurnoView({
 
     setSubmittingOpen(true);
     try {
-      const criado = await apiRequest<Turno>('/api/turnos/abrir', {
+      const criado = await apiRequest<
+        Turno & {
+          passagem_vinculada?: {
+            turno_id: number;
+            usuario_id: number;
+            usuario_nome: string;
+          } | null;
+        }
+      >('/api/turnos/abrir', {
         method: 'POST',
         body: {
           data_operacao:
@@ -279,7 +287,14 @@ export function TurnoView({
       setParticipantesIds([]);
       onSelectTurno(criado.id);
       await onRefresh();
-      onNotify(`Turno #${criado.id} aberto com sucesso! Agora você já pode lançar Caixa, Checklist e Ocorrências.`, 'ok');
+      if (criado.passagem_vinculada) {
+        onNotify(
+          `Turno #${criado.id} aberto! A passagem do turno #${criado.passagem_vinculada.turno_id} foi marcada automaticamente como recebida (confirmação vinculada de ${criado.passagem_vinculada.usuario_nome}).`,
+          'ok'
+        );
+      } else {
+        onNotify(`Turno #${criado.id} aberto com sucesso! Agora você já pode lançar Caixa, Checklist e Ocorrências.`, 'ok');
+      }
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Erro ao abrir turno.';
       setOpenError(msg);
@@ -395,13 +410,26 @@ export function TurnoView({
     if (!turnoAtivo || !novoParticipanteId) return;
     setBusyParticipante(true);
     try {
-      await apiRequest(`/api/turnos/${turnoAtivo.id}/participantes`, {
+      const added = await apiRequest<{
+        passagem_vinculada?: {
+          turno_id: number;
+          usuario_id: number;
+          usuario_nome: string;
+        } | null;
+      }>(`/api/turnos/${turnoAtivo.id}/participantes`, {
         method: 'POST',
         body: { usuario_id: Number(novoParticipanteId) },
       });
       setNovoParticipanteId('');
       await onRefresh();
-      onNotify('Participante adicionado à equipe deste turno.', 'ok');
+      if (added.passagem_vinculada) {
+        onNotify(
+          `Participante adicionado! A passagem do turno #${added.passagem_vinculada.turno_id} foi marcada automaticamente como recebida (confirmação vinculada de ${added.passagem_vinculada.usuario_nome}).`,
+          'ok'
+        );
+      } else {
+        onNotify('Participante adicionado à equipe deste turno.', 'ok');
+      }
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Erro ao adicionar participante.', 'err');
     } finally {

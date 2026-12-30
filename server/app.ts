@@ -1229,6 +1229,207 @@ export function createApiApp(options?: {
       'Erro ao salvar resolução de ressalva'
     );
 
+  function decodeBase64Image(foto: {
+    mime: 'image/png' | 'image/jpeg' | 'image/webp';
+    base64: string;
+  }): { buffer: Buffer; mime: 'image/png' | 'image/jpeg' | 'image/webp'; ext: string } {
+    const raw = String(foto.base64 || '').trim();
+    const match = raw.match(/^data:(image\/(?:png|jpeg|webp));base64,(.+)$/s);
+    const actualMime = (match ? match[1] : foto.mime) as 'image/png' | 'image/jpeg' | 'image/webp';
+    const b64 = (match ? match[2] : raw.includes(',') ? raw.split(',').pop() || '' : raw).replace(/\s+/g, '');
+    const buffer = Buffer.from(b64, 'base64');
+    if (buffer.length === 0) {
+      throw new Error('BAD_REQUEST: A imagem enviada está vazia ou corrompida.');
+    }
+    if (buffer.length > MAX_IMAGE_UPLOAD_BYTES) {
+      throw new Error('BAD_REQUEST: A foto deve estar compactada (máximo 350 KB).');
+    }
+    const ext =
+      actualMime === 'image/png'
+        ? '.png'
+        : actualMime === 'image/webp'
+          ? '.webp'
+          : '.jpg';
+    return { buffer, mime: actualMime, ext };
+  }
+
+  async function uploadFileToStorage(
+    sb: ReturnType<typeof getSupabaseAdmin>,
+    storedName: string,
+    buffer: Buffer,
+    contentType: string
+  ): Promise<void> {
+    const allowedMimes = ['image/png', 'image/jpeg', 'image/webp', 'application/pdf'];
+    const doUpload = () =>
+      sb.storage.from(STORAGE_BUCKET).upload(storedName, buffer, {
+        contentType,
+        upsert: false,
+        cacheControl: '31536000',
+      });
+
+    let { error: upErr } = await doUpload();
+    if (!upErr) return;
+
+    const msg = (upErr.message || '').toLowerCase();
+    // Auto-create bucket if missing in Storage
+    if (msg.includes('not found') || msg.includes('bucket')) {
+      const { error: createErr } = await sb.storage.createBucket(STORAGE_BUCKET, {
+        public: false,
+        fileSizeLimit: MAX_PDF_UPLOAD_BYTES,
+        allowedMimeTypes: allowedMimes,
+      });
+      if (!createErr || (createErr.message || '').toLowerCase().includes('already exists')) {
+        const retry = await doUpload();
+        upErr = retry.error;
+        if (!upErr) return;
+      }
+    } else if (msg.includes('mime')) {
+      // Expand allowed MIME types on existing bucket so WebP/JPG/PNG/PDF always work
+      await sb.storage
+        .updateBucket(STORAGE_BUCKET, {
+          public: false,
+          fileSizeLimit: MAX_PDF_UPLOAD_BYTES,
+          allowedMimeTypes: allowedMimes,
+        })
+        .catch(() => undefined);
+      const retry = await doUpload();
+      upErr = retry.error;
+      if (!upErr) return;
+    }
+
+    console.error('[Storage Upload Error]', { bucket: STORAGE_BUCKET, storedName, contentType, error: upErr });
+    throw new Error(`Erro ao enviar foto para o armazenamento: ${upErr.message}`);
+  }
+
+  /**
+   * When a new shift is opened (or a participant is added to it), checks the
+   * immediately preceding closed shift: if its handover is still AGUARDANDO and
+   * one of the incoming participants worked in that previous shift AND already
+   * confirmed participation cleanly (without unresolved objection/contestation),
+   * automatically links that confirmation to mark the previous handover RECEBIDA.
+   */
+  async function tryAutoLinkPreviousPassagem(
+    sb: ReturnType<typeof getSupabaseAdmin>,
+    currentTurnoId: number,
+    candidateUserIds: number[],
+    actor: { id: number; login: string },
+    terminal: string
+  ): Promise<{ turno_id: number; usuario_id: number; usuario_nome: string } | null> {
+    const uniqueCandidates = Array.from(new Set(candidateUserIds.filter((id) => id > 0)));
+    if (uniqueCandidates.length === 0) return null;
+
+    const { data: prevTurnos } = await sb
+      .from('turnos')
+      .select('id, encerrado_em')
+      .eq('status', 'ENCERRADO')
+      .neq('id', currentTurnoId)
+      .order('encerrado_em', { ascending: false })
+      .order('id', { ascending: false })
+      .limit(1);
+
+    const prevTurno = prevTurnos?.[0];
+    if (!prevTurno) return null;
+    const prevTurnoId = Number(prevTurno.id);
+
+    const { data: prevPass } = await sb
+      .from('passagens_servico')
+      .select('id, turno_id, status')
+      .eq('turno_id', prevTurnoId)
+      .maybeSingle();
+
+    if (!prevPass || prevPass.status !== 'AGUARDANDO') return null;
+
+    const [partMap, interacoesMap] = await Promise.all([
+      loadParticipantesMap(sb),
+      loadInteracoesMap(sb),
+    ]);
+    const prevPartList = partMap[String(prevTurnoId)] || [];
+    const prevInteracoes = interacoesMap[String(prevTurnoId)] || [];
+
+    const matchedPt = prevPartList.find((pt) => {
+      if (!uniqueCandidates.includes(pt.usuario_id)) return false;
+      if (!pt.confirmado_em) return false;
+      if (pt.objecao && !pt.objecao_resolvida_em) return false;
+      const hasOpenContest = prevInteracoes.some(
+        (it) =>
+          it.tipo === 'CONTESTACAO' &&
+          it.usuario_id === pt.usuario_id &&
+          !it.resolvida_em
+      );
+      if (hasOpenContest) return false;
+      return true;
+    });
+
+    if (!matchedPt) return null;
+
+    const { data: userRow } = await sb
+      .from('usuarios')
+      .select('id, perfil, ativo, funcionarios(nome)')
+      .eq('id', matchedPt.usuario_id)
+      .maybeSingle();
+    if (!userRow || !userRow.ativo || userRow.perfil === 'ADMINISTRADOR') return null;
+
+    const nowIso = new Date().toISOString();
+    const updatePayload: Record<string, unknown> = {
+      recebido_por: matchedPt.usuario_id,
+      status: 'RECEBIDA',
+      ressalvas: null,
+      recebida_em: nowIso,
+    };
+
+    const attempt = (payload: Record<string, unknown>) =>
+      sb
+        .from('passagens_servico')
+        .update(payload)
+        .eq('turno_id', prevTurnoId)
+        .eq('status', 'AGUARDANDO')
+        .select('id')
+        .maybeSingle();
+
+    let { data: updatedPass, error: upErr } = await attempt(updatePayload);
+    if (upErr && isMissingColumn(upErr, 'ressalvas')) {
+      delete updatePayload.ressalvas;
+      const retry = await attempt(updatePayload);
+      updatedPass = retry.data;
+      upErr = retry.error;
+    }
+    if (upErr && isMissingColumn(upErr, 'recebida_em')) {
+      delete updatePayload.recebida_em;
+      const retry = await attempt(updatePayload);
+      updatedPass = retry.data;
+      upErr = retry.error;
+    }
+    if (upErr || !updatedPass) return null;
+
+    const funcRel = userRow.funcionarios as unknown as { nome?: string } | { nome?: string }[] | null;
+    const usuarioNome = Array.isArray(funcRel)
+      ? funcRel[0]?.nome || `#${matchedPt.usuario_id}`
+      : funcRel?.nome || `#${matchedPt.usuario_id}`;
+
+    await appendAudit({
+      tabela: 'passagens_servico',
+      operacao: 'CONFIRMACAO_VINCULADA_TURNO_ANTERIOR',
+      anterior: { turno_id: prevTurnoId, status: 'AGUARDANDO' },
+      novo: {
+        turno_id: prevTurnoId,
+        turno_novo_id: currentTurnoId,
+        status: 'RECEBIDA',
+        recebido_por: matchedPt.usuario_id,
+        confirmado_em_anterior: matchedPt.confirmado_em,
+      },
+      usuario_id: actor.id,
+      usuario_login: actor.login,
+      terminal,
+    });
+
+    await broadcastSync('passagem:confirmada', { turno_id: prevTurnoId });
+    return {
+      turno_id: prevTurnoId,
+      usuario_id: matchedPt.usuario_id,
+      usuario_nome: usuarioNome,
+    };
+  }
+
   app.post('/api/turnos/abrir', requireAuth, async (req: AuthRequest, res) => {
     try {
       const schema = z.object({
@@ -1314,17 +1515,18 @@ export function createApiApp(options?: {
       }
 
       const extras = Array.from(new Set((data.participantes_ids || []).filter((id) => id !== usuario.id)));
+      let validParticipantIds: number[] = [];
       if (extras.length > 0) {
         const { data: validUsers } = await sb
           .from('usuarios')
           .select('id')
           .in('id', extras)
           .eq('ativo', true);
-        const validIds = (validUsers || []).map((u) => Number(u.id));
-        if (validIds.length > 0) {
+        validParticipantIds = (validUsers || []).map((u) => Number(u.id));
+        if (validParticipantIds.length > 0) {
           const map = await loadParticipantesMap(sb);
           const nowIso = new Date().toISOString();
-          map[String(inserted.id)] = validIds.map((uid) => ({
+          map[String(inserted.id)] = validParticipantIds.map((uid) => ({
             usuario_id: uid,
             confirmado_em: null,
             objecao: null,
@@ -1333,6 +1535,23 @@ export function createApiApp(options?: {
           }));
           await saveParticipantesMap(sb, map);
         }
+      }
+
+      const incomingCandidates = [
+        ...(usuario.perfil !== 'ADMINISTRADOR' ? [usuario.id] : []),
+        ...validParticipantIds,
+      ];
+      let passagemVinculada: { turno_id: number; usuario_id: number; usuario_nome: string } | null = null;
+      try {
+        passagemVinculada = await tryAutoLinkPreviousPassagem(
+          sb,
+          Number(inserted.id),
+          incomingCandidates,
+          usuario,
+          terminal
+        );
+      } catch {
+        // best-effort auto-link; never block shift opening
       }
 
       await appendAudit({
@@ -1346,7 +1565,10 @@ export function createApiApp(options?: {
       });
 
       await broadcastSync('turno:aberto', { turno_id: inserted.id });
-      res.status(201).json(inserted);
+      res.status(201).json({
+        ...inserted,
+        passagem_vinculada: passagemVinculada,
+      });
     } catch (err) {
       handleError(res, err);
     }
@@ -1543,8 +1765,23 @@ export function createApiApp(options?: {
         terminal,
       });
 
+      let passagemVinculada: { turno_id: number; usuario_id: number; usuario_nome: string } | null = null;
+      if (turno.status !== 'ENCERRADO') {
+        try {
+          passagemVinculada = await tryAutoLinkPreviousPassagem(
+            sb,
+            turnoId,
+            [data.usuario_id],
+            usuario,
+            terminal
+          );
+        } catch {
+          // best-effort auto-link
+        }
+      }
+
       await broadcastSync('turno:participantes', { turno_id: turnoId });
-      res.status(201).json(entry);
+      res.status(201).json({ ...entry, passagem_vinculada: passagemVinculada });
     } catch (err) {
       handleError(res, err);
     }
@@ -2044,14 +2281,7 @@ export function createApiApp(options?: {
       const storedName = `oc_${id}_${Date.now()}_${crypto.randomBytes(6).toString('hex')}${ext}`;
       const sb = getSupabaseAdmin();
 
-      const { error: upErr } = await sb.storage
-        .from(STORAGE_BUCKET)
-        .upload(storedName, buffer, {
-          contentType: data.mime,
-          upsert: false,
-          cacheControl: '31536000',
-        });
-      if (upErr) throw new Error(`Erro ao enviar para Supabase Storage: ${upErr.message}`);
+      await uploadFileToStorage(sb, storedName, buffer, data.mime);
 
       const safeOriginal = path.basename(data.nome).replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 120);
       const { data: rec, error: insErr } = await sb
@@ -2097,6 +2327,7 @@ export function createApiApp(options?: {
                 : 'application/octet-stream';
       const contentType = rec?.mime || fallbackMime;
       res.setHeader('Content-Type', contentType);
+      res.setHeader('Cache-Control', 'private, max-age=3600');
       const isInline = req.query.inline === '1' && contentType.startsWith('image/');
       res.setHeader(
         'Content-Disposition',
@@ -2136,28 +2367,9 @@ export function createApiApp(options?: {
 
       let fotoCaminho: string | null = null;
       if (data.foto) {
-        const cleaned = data.foto.base64.includes(',')
-          ? data.foto.base64.split(',').pop() || ''
-          : data.foto.base64;
-        const buffer = Buffer.from(cleaned, 'base64');
-        if (buffer.length > MAX_IMAGE_UPLOAD_BYTES) {
-          throw new Error('BAD_REQUEST: A foto deve estar compactada (máximo 350 KB).');
-        }
-        const ext =
-          data.foto.mime === 'image/png'
-            ? '.png'
-            : data.foto.mime === 'image/webp'
-              ? '.webp'
-              : '.jpg';
-        const storedName = `achado_${Date.now()}_${crypto.randomBytes(5).toString('hex')}${ext}`;
-        const { error: upErr } = await sb.storage
-          .from(STORAGE_BUCKET)
-          .upload(storedName, buffer, {
-            contentType: data.foto.mime,
-            upsert: false,
-            cacheControl: '31536000',
-          });
-        if (upErr) throw new Error(`Erro ao enviar foto: ${upErr.message}`);
+        const decoded = decodeBase64Image(data.foto);
+        const storedName = `achado_${Date.now()}_${crypto.randomBytes(5).toString('hex')}${decoded.ext}`;
+        await uploadFileToStorage(sb, storedName, decoded.buffer, decoded.mime);
         fotoCaminho = storedName;
       }
 
@@ -2285,28 +2497,9 @@ export function createApiApp(options?: {
 
       let nextFoto = anterior.foto_caminho;
       if (data.foto) {
-        const cleaned = data.foto.base64.includes(',')
-          ? data.foto.base64.split(',').pop() || ''
-          : data.foto.base64;
-        const buffer = Buffer.from(cleaned, 'base64');
-        if (buffer.length > MAX_IMAGE_UPLOAD_BYTES) {
-          throw new Error('BAD_REQUEST: A foto deve estar compactada (máximo 350 KB).');
-        }
-        const ext =
-          data.foto.mime === 'image/png'
-            ? '.png'
-            : data.foto.mime === 'image/webp'
-              ? '.webp'
-              : '.jpg';
-        const storedName = `achado_${Date.now()}_${crypto.randomBytes(5).toString('hex')}${ext}`;
-        const { error: upErr } = await sb.storage
-          .from(STORAGE_BUCKET)
-          .upload(storedName, buffer, {
-            contentType: data.foto.mime,
-            upsert: false,
-            cacheControl: '31536000',
-          });
-        if (upErr) throw new Error(`Erro ao enviar foto: ${upErr.message}`);
+        const decoded = decodeBase64Image(data.foto);
+        const storedName = `achado_${Date.now()}_${crypto.randomBytes(5).toString('hex')}${decoded.ext}`;
+        await uploadFileToStorage(sb, storedName, decoded.buffer, decoded.mime);
         if (anterior.foto_caminho) {
           await sb.storage
             .from(STORAGE_BUCKET)

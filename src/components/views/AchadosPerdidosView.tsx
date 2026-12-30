@@ -36,6 +36,7 @@ interface FotoLocal {
   base64: string;
   preview: string;
   nome: string;
+  bytes?: number;
 }
 
 export function AchadosPerdidosView({
@@ -58,6 +59,7 @@ export function AchadosPerdidosView({
   const [dataPerdido, setDataPerdido] = useState(todayISO());
   const [turnoId, setTurnoId] = useState<string>(turnoAtivo ? String(turnoAtivo.id) : '');
   const [fotoData, setFotoData] = useState<FotoLocal | null>(null);
+  const [processingFoto, setProcessingFoto] = useState(false);
   const [saving, setSaving] = useState(false);
 
   // Camera target: 'create' or 'edit'
@@ -106,7 +108,11 @@ export function AchadosPerdidosView({
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
-    if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) {
+    const lowerName = (file.name || '').toLowerCase();
+    const isAllowedType =
+      file.type.startsWith('image/') ||
+      (file.type === '' && /\.(png|jpe?g|webp|heic|heif)$/i.test(lowerName));
+    if (!isAllowedType) {
       onNotify('Envie uma foto nos formatos PNG, JPG ou WebP.', 'err');
       return;
     }
@@ -114,6 +120,7 @@ export function AchadosPerdidosView({
       onNotify('Escolha uma imagem com menos de 12 MB.', 'err');
       return;
     }
+    setProcessingFoto(true);
     try {
       const compressed = await compressImageFile(file);
       onDone({
@@ -121,18 +128,25 @@ export function AchadosPerdidosView({
         base64: compressed.base64,
         preview: compressed.base64,
         nome: compressed.nome,
+        bytes: compressed.bytes,
       });
-    } catch {
-      onNotify('Não foi possível processar esta foto.', 'err');
+    } catch (err) {
+      onNotify(
+        err instanceof Error ? err.message : 'Não foi possível processar esta foto.',
+        'err'
+      );
+    } finally {
+      setProcessingFoto(false);
     }
   }
 
   async function handleCadastrar(e: React.FormEvent) {
     e.preventDefault();
-    if (titulo.trim().length < 2) return;
+    if (titulo.trim().length < 2 || processingFoto) return;
     setSaving(true);
     try {
-      await apiRequest<ItemAchadoPerdido>('/api/achados-perdidos', {
+      const enviadoFoto = Boolean(fotoData);
+      const created = await apiRequest<ItemAchadoPerdido>('/api/achados-perdidos', {
         method: 'POST',
         body: {
           titulo: titulo.trim(),
@@ -150,7 +164,11 @@ export function AchadosPerdidosView({
       setProvavelDono('');
       setFotoData(null);
       await onRefresh();
-      onNotify('Objeto registrado em achados e perdidos.', 'ok');
+      if (enviadoFoto && !created.foto_caminho) {
+        onNotify('Objeto salvo, mas a foto não foi vinculada. Tente anexar em Editar.', 'err');
+      } else {
+        onNotify('Objeto registrado em achados e perdidos.', 'ok');
+      }
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Erro ao registrar objeto.', 'err');
     } finally {
@@ -172,10 +190,11 @@ export function AchadosPerdidosView({
 
   async function handleSalvarEdicao(e: React.FormEvent) {
     e.preventDefault();
-    if (!editItem || editTitulo.trim().length < 2) return;
+    if (!editItem || editTitulo.trim().length < 2 || processingFoto) return;
     setSavingEdit(true);
     try {
-      await apiRequest<ItemAchadoPerdido>(`/api/achados-perdidos/${editItem.id}`, {
+      const enviadoFoto = Boolean(editNovaFoto);
+      const updated = await apiRequest<ItemAchadoPerdido>(`/api/achados-perdidos/${editItem.id}`, {
         method: 'PATCH',
         body: {
           titulo: editTitulo.trim(),
@@ -192,7 +211,11 @@ export function AchadosPerdidosView({
       setEditNovaFoto(null);
       setEditRemoverFoto(false);
       await onRefresh();
-      onNotify('Informações do objeto atualizadas.', 'ok');
+      if (enviadoFoto && !updated.foto_caminho) {
+        onNotify('Dados salvos, mas a foto não foi vinculada. Tente novamente.', 'err');
+      } else {
+        onNotify('Informações do objeto atualizadas.', 'ok');
+      }
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Erro ao salvar alterações.', 'err');
     } finally {
@@ -358,10 +381,10 @@ export function AchadosPerdidosView({
               <div className="flex flex-wrap items-center gap-2">
                 <label className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-[#DFDCEB] dark:border-[#372866] text-xs font-medium hover:bg-[#F7F5FC] dark:hover:bg-[#261B4B] cursor-pointer whitespace-nowrap">
                   <Upload className="w-3.5 h-3.5" />
-                  <span>{fotoData ? 'Trocar arquivo' : 'Enviar foto'}</span>
+                  <span>{processingFoto ? 'Processando...' : fotoData ? 'Trocar arquivo' : 'Enviar foto'}</span>
                   <input
                     type="file"
-                    accept="image/png,image/jpeg,image/webp"
+                    accept="image/*"
                     onChange={(e) => void processFile(e, setFotoData)}
                     className="hidden"
                   />
@@ -381,7 +404,10 @@ export function AchadosPerdidosView({
                       alt="Prévia"
                       className="w-9 h-9 rounded-lg object-cover border border-[#DFDCEB] dark:border-[#372866]"
                     />
-                    <span className="max-w-[130px] truncate">{fotoData.nome}</span>
+                    <span className="max-w-[150px] truncate">
+                      {fotoData.nome}
+                      {fotoData.bytes ? ` (${Math.max(1, Math.round(fotoData.bytes / 1024))} KB)` : ''}
+                    </span>
                     <button
                       type="button"
                       onClick={() => setFotoData(null)}
@@ -396,11 +422,13 @@ export function AchadosPerdidosView({
 
               <button
                 type="submit"
-                disabled={saving}
+                disabled={saving || processingFoto}
                 className="inline-flex items-center gap-1.5 px-5 py-2 rounded-xl btn-brand text-xs font-semibold disabled:opacity-60 cursor-pointer whitespace-nowrap"
               >
                 <Plus className="w-3.5 h-3.5" />
-                <span>{saving ? 'Salvando...' : 'Adicionar objeto'}</span>
+                <span>
+                  {processingFoto ? 'Processando foto...' : saving ? 'Salvando...' : 'Adicionar objeto'}
+                </span>
               </button>
             </div>
           </form>
@@ -687,10 +715,10 @@ export function AchadosPerdidosView({
                   <div className="flex flex-wrap gap-2">
                     <label className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-[#DFDCEB] dark:border-[#372866] text-xs font-medium hover:bg-[#F7F5FC] dark:hover:bg-[#261B4B] cursor-pointer whitespace-nowrap">
                       <Upload className="w-3.5 h-3.5" />
-                      <span>Enviar arquivo</span>
+                      <span>{processingFoto ? 'Processando...' : 'Enviar arquivo'}</span>
                       <input
                         type="file"
-                        accept="image/png,image/jpeg,image/webp"
+                        accept="image/*"
                         onChange={(e) =>
                           void processFile(e, (foto) => {
                             setEditNovaFoto(foto);
@@ -825,11 +853,13 @@ export function AchadosPerdidosView({
                 {canEditar && (
                   <button
                     type="submit"
-                    disabled={savingEdit}
+                    disabled={savingEdit || processingFoto}
                     className="inline-flex items-center gap-1.5 px-5 py-2 text-xs font-semibold rounded-xl btn-brand disabled:opacity-50 cursor-pointer"
                   >
                     <Save className="w-3.5 h-3.5" />
-                    <span>{savingEdit ? 'Salvando...' : 'Salvar alterações'}</span>
+                    <span>
+                      {processingFoto ? 'Processando foto...' : savingEdit ? 'Salvando...' : 'Salvar alterações'}
+                    </span>
                   </button>
                 )}
               </div>
